@@ -22,6 +22,8 @@ ok() { printf '  \033[32m[ok]\033[0m %s\n' "$1"; }
 warn() { printf '  \033[33m[!]\033[0m %s\n' "$1"; }
 
 say "Checking Node.js"
+IS_WSL=0
+if [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then IS_WSL=1; fi
 NODE_BIN="$(command -v node 2>/dev/null || true)"
 if [ -z "$NODE_BIN" ]; then
   # Git Bash / WSL started from cmd.exe sometimes don't inherit the Windows PATH.
@@ -36,13 +38,27 @@ if [ -z "$NODE_BIN" ]; then
   done
 fi
 if [ -z "$NODE_BIN" ]; then
-  echo "Node.js 22.5+ is required, but 'node' was not found in this shell." >&2
-  echo "  Windows: install from https://nodejs.org, then either run this script from Git Bash," >&2
-  echo "           or use the PowerShell installer:  powershell -ExecutionPolicy Bypass -File install.ps1" >&2
-  echo "  Linux/macOS: install Node.js 22.5+ from https://nodejs.org or your package manager." >&2
+  if [ "$IS_WSL" -eq 1 ]; then
+    echo "Node.js is not installed inside WSL, and no Windows Node.js was found." >&2
+    echo "  On Windows, run the PowerShell installer instead (from this folder):" >&2
+    echo "      powershell -ExecutionPolicy Bypass -File install.ps1" >&2
+    echo "  Or run this script from Git Bash:  \"C:\\Program Files\\Git\\bin\\bash.exe\" install.sh" >&2
+  else
+    echo "Node.js 22.5+ is required, but 'node' was not found in this shell." >&2
+    echo "  Windows: install from https://nodejs.org, then either run this script from Git Bash," >&2
+    echo "           or use the PowerShell installer:  powershell -ExecutionPolicy Bypass -File install.ps1" >&2
+    echo "  Linux/macOS: install Node.js 22.5+ from https://nodejs.org or your package manager." >&2
+  fi
   exit 1
 fi
 NODE_VERSION="$("$NODE_BIN" -p 'process.versions.node' 2>/dev/null || true)"
+if [ -z "$NODE_VERSION" ] && [ "$IS_WSL" -eq 1 ] && printf '%s' "$NODE_BIN" | grep -q '^/mnt/'; then
+  echo "You're running this in WSL (Windows Subsystem for Linux), and launching Windows Node.js from WSL failed." >&2
+  echo "  On Windows, run the PowerShell installer instead (from this folder):" >&2
+  echo "      powershell -ExecutionPolicy Bypass -File install.ps1" >&2
+  echo "  Or run this script from Git Bash:  \"C:\\Program Files\\Git\\bin\\bash.exe\" install.sh" >&2
+  exit 1
+fi
 NODE_MAJOR="${NODE_VERSION%%.*}"
 NODE_MINOR="$(printf '%s' "$NODE_VERSION" | cut -d. -f2)"
 if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "${NODE_MINOR:-0}" -lt 5 ]; }; then
