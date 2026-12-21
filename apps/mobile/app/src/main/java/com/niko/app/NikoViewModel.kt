@@ -583,7 +583,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     private fun ensureRecognizer(): SpeechRecognizer? {
         if (recognizer != null) return recognizer
         if (!SpeechRecognizer.isRecognitionAvailable(getApplication())) return null
-        val r = SpeechRecognizer.createSpeechRecognizer(getApplication())
+        val r = SpeechRecognizer.createSpeechRecognizer(getApplication<Application>())
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 activity = "listening"
@@ -704,7 +704,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
        ============================================================ */
     private fun initTts() {
         try {
-            tts = TextToSpeech(getApplication()) { status ->
+            tts = TextToSpeech(getApplication<Application>()) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
