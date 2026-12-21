@@ -889,7 +889,7 @@ private fun SettingsTab(vm: NikoViewModel) {
                 modifier = Modifier.weight(1f),
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Done,
-                onDone = { vm.setServerUrl(urlDraft); vm.testConnection() },
+                onDone = { vm.updateServerUrl(urlDraft); vm.testConnection() },
             )
             Spacer(Modifier.width(6.dp))
             PillButton(if (vm.discovering) "Finding…" else "Discover", enabled = !vm.discovering) { vm.discoverServers() }
@@ -949,10 +949,10 @@ private fun SettingsTab(vm: NikoViewModel) {
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             PillButton("Save & Test", accent = true) {
-                vm.setServerUrl(urlDraft)
-                if (tokenDraft.trim() != vm.token) vm.setToken(tokenDraft)
+                vm.updateServerUrl(urlDraft)
+                if (tokenDraft.trim() != vm.token) vm.updateToken(tokenDraft)
                 val cleanProfile = profileDraft.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(40)
-                if (cleanProfile.isNotEmpty() && cleanProfile != vm.profile) vm.setProfile(cleanProfile)
+                if (cleanProfile.isNotEmpty() && cleanProfile != vm.profile) vm.updateProfile(cleanProfile)
                 vm.testConnection()
             }
             Spacer(Modifier.width(10.dp))
@@ -966,12 +966,12 @@ private fun SettingsTab(vm: NikoViewModel) {
         }
 
         GroupTitle("Voice")
-        ToggleRow("Speak replies aloud (TTS)", vm.autoSpeak) { vm.setAutoSpeak(it) }
+        ToggleRow("Speak replies aloud (TTS)", vm.autoSpeak) { vm.updateAutoSpeak(it) }
         val rateText = (((vm.speechRate * 100).roundToInt()).toFloat() / 100f).toString()
         FieldLabel("Speech rate · ${rateText}×")
         Slider(
             value = vm.speechRate,
-            onValueChange = { vm.setSpeechRate(it) },
+            onValueChange = { vm.updateSpeechRate(it) },
             valueRange = 0.7f..1.4f,
             steps = 13,
             colors = SliderDefaults.colors(
@@ -982,7 +982,7 @@ private fun SettingsTab(vm: NikoViewModel) {
                 inactiveTickColor = Color(0x33FFFFFF),
             ),
         )
-        ToggleRow("Show captions on screen", vm.captions) { vm.setCaptions(it) }
+        ToggleRow("Show captions on screen", vm.captions) { vm.updateCaptions(it) }
         Text(
             "Tap the bubble to talk; tap again while it is listening or speaking to stop. Voice input uses your phone's speech recognition, and replies are spoken with the system text-to-speech voice in your language.",
             color = TextFaint,

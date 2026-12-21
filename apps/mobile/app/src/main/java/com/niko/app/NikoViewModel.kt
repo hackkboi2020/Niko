@@ -151,7 +151,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         return s.trimEnd('/')
     }
 
-    fun setServerUrl(value: String) {
+    fun updateServerUrl(value: String) {
         serverUrl = normalizeUrl(value)
         prefs.edit().putString("serverUrl", serverUrl).apply()
         settingsStatus = "Not checked yet."
@@ -159,7 +159,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { refreshHealth() }
     }
 
-    fun setToken(value: String) {
+    fun updateToken(value: String) {
         token = value.trim()
         prefs.edit().putString("token", token).apply()
         viewModelScope.launch {
@@ -168,7 +168,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setProfile(value: String) {
+    fun updateProfile(value: String) {
         val clean = value.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(40)
         profile = clean.ifEmpty { "owner" }
         prefs.edit().putString("profile", profile).apply()
@@ -178,18 +178,18 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setAutoSpeak(value: Boolean) {
+    fun updateAutoSpeak(value: Boolean) {
         autoSpeak = value
         prefs.edit().putBoolean("autoSpeak", value).apply()
         if (!value) stopSpeaking()
     }
 
-    fun setCaptions(value: Boolean) {
+    fun updateCaptions(value: Boolean) {
         captions = value
         prefs.edit().putBoolean("captions", value).apply()
     }
 
-    fun setSpeechRate(value: Float) {
+    fun updateSpeechRate(value: Float) {
         speechRate = value.coerceIn(0.6f, 1.6f)
         prefs.edit().putFloat("speechRate", speechRate).apply()
     }
