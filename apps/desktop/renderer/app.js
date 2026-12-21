@@ -27,7 +27,6 @@
     pitch: 0.55,
     alwaysOnTop: true,
     solidBackdrop: true,
-    captions: true,
     bgColor: '#000000',
     bgOpacity: 0.86,
     ambientGlow: 0.25,
@@ -92,8 +91,6 @@
     webSpeech: null,
     ttsUtter: null,
     ttsGuard: null,
-    captionText: '',
-    captionTimer: null,
     toastTimer: null,
     memoryQuery: '',
     memory: null,
@@ -105,11 +102,11 @@
   const els = {};
   function cacheEls() {
     for (const id of [
-      'app', 'bgGlow', 'bubbleCanvas', 'bubbleBtn', 'connDot', 'statusText', 'btnMin', 'btnClose', 'queuedBadge', 'hint', 'caption',
+      'app', 'bgGlow', 'bubbleCanvas', 'bubbleBtn',
       'panel', 'panelClose', 'messages', 'chips', 'toolStrip', 'composer', 'chatInput', 'sendBtn',
       'memStats', 'memSearchForm', 'memSearch', 'memAddForm', 'memAddInput', 'factCount', 'summaryCount', 'factsList', 'summariesList', 'memRefresh',
       'setServerUrl', 'btnDiscover', 'btnTest', 'settingsStatus', 'setToken', 'setProfile', 'setAutoSpeak', 'setVoice', 'setRate', 'rateValue', 'setPitch', 'pitchValue',
-      'setCaptions', 'setAlwaysOnTop', 'setBgColor', 'setBgHex', 'bgSwatches', 'setTranslucent', 'setBgOpacity', 'bgOpacityValue',
+      'setAlwaysOnTop', 'setBgColor', 'setBgHex', 'bgSwatches', 'setTranslucent', 'setBgOpacity', 'bgOpacityValue',
       'setGlow', 'glowValue', 'setVizStrength', 'vizStrengthValue', 'setVizMode', 'setVizColor', 'vizSwatches',
       'setRadius', 'radiusValue', 'aboutMeta', 'btnQuit', 'toast',
     ]) {
@@ -142,19 +139,6 @@
     els.app.dataset.state = st;
     els.app.dataset.online = String(S.serverOk && !S.needsToken);
     els.app.dataset.mood = S.mood?.name || 'calm';
-
-    if (st === 'offline') els.hint.textContent = offlineReason();
-    else if (st === 'listening') els.hint.textContent = 'Listening… tap to stop';
-    else if (st === 'thinking') els.hint.textContent = 'Thinking…';
-    else if (st === 'speaking') els.hint.textContent = 'Speaking… tap to hush';
-    else els.hint.innerHTML = '<span><b>tap</b> to talk</span><span class="sep"></span><span><b>double-tap</b> for panel</span>';
-
-    if (!S.serverOk) els.statusText.textContent = 'server offline';
-    else if (S.needsToken) els.statusText.textContent = 'token needed';
-    else if (!S.llmReady) els.statusText.textContent = `${S.model} · LLM offline`;
-    else els.statusText.textContent = S.model;
-    els.statusText.title = S.serverError || S.health?.llm?.detail || '';
-    updateCaptionVisibility();
   }
 
   function setActivity(activity) {
@@ -162,24 +146,8 @@
     updateVisualState();
   }
 
-  function setCaption(text, autoHideMs = 0) {
-    clearTimeout(S.captionTimer);
-    S.captionText = text || '';
-    els.caption.textContent = S.captionText.length > 260 ? S.captionText.slice(0, 257) + '…' : S.captionText;
-    if (autoHideMs > 0) {
-      S.captionTimer = setTimeout(() => {
-        S.captionText = '';
-        updateCaptionVisibility();
-      }, autoHideMs);
-    }
-    updateCaptionVisibility();
-  }
-  function updateCaptionVisibility() {
-    const show = Boolean(S.captionText) && S.settings.captions && !S.panelOpen && visualState() !== 'offline';
-    els.caption.classList.toggle('show', show);
-  }
-
   function showToast(message, ms = 3600) {
+    if (!S.panelOpen) return;
     clearTimeout(S.toastTimer);
     els.toast.textContent = message;
     els.toast.classList.add('show');
@@ -696,14 +664,13 @@
     els.app.dataset.panel = 'open';
     els.panel.setAttribute('aria-hidden', 'false');
     switchTab(tab || S.tab || 'chat');
-    updateCaptionVisibility();
   }
   function closePanel() {
     S.panelOpen = false;
     els.app.dataset.panel = 'closed';
     els.panel.setAttribute('aria-hidden', 'true');
     if (document.activeElement && els.panel.contains(document.activeElement)) document.activeElement.blur();
-    updateCaptionVisibility();
+    els.toast.classList.remove('show');
   }
   function togglePanel() {
     if (S.panelOpen) closePanel();
@@ -980,14 +947,10 @@
         if (ev.data.model) S.model = ev.data.model;
         break;
       case 'queued': {
-        const pos = ev.data.position || 1;
-        els.queuedBadge.textContent = `All sessions busy — you're #${pos} in line`;
-        els.queuedBadge.classList.remove('hidden');
         setActivity('thinking');
         break;
       }
       case 'start':
-        els.queuedBadge.classList.add('hidden');
         break;
       case 'token': {
         const text = String(ev.data.text || '');
@@ -997,7 +960,6 @@
         bubblePulse(0.1);
         renderMessage(el, msg, true);
         scrollChat();
-        if (S.settings.captions) setCaption(msg.content, 0);
         break;
       }
       case 'tool_start': {
@@ -1023,7 +985,6 @@
         break;
       }
       case 'done': {
-        els.queuedBadge.classList.add('hidden');
         msg.content = typeof ev.data.reply === 'string' && ev.data.reply ? ev.data.reply : msg.content;
         if (ev.data.mood && ev.data.mood.name) S.mood = ev.data.mood;
         if (Array.isArray(ev.data.sources) && ev.data.sources.length) msg.sources = ev.data.sources;
@@ -1035,7 +996,6 @@
         break;
       }
       case 'error': {
-        els.queuedBadge.classList.add('hidden');
         msg.error = ev.data.message || 'NIKO could not answer.';
         S.lastError = msg.error;
         if (String(ev.data.code || '').includes('unauthorized')) {
@@ -1080,7 +1040,6 @@
     }
 
     stopSpeaking();
-    clearTimeout(S.captionTimer);
     S.activity = 'idle';
     S.lastError = '';
 
@@ -1093,7 +1052,6 @@
     showToolStrip(null);
     renderMessage(el, aMsg, true);
     setActivity('thinking');
-    setCaption('', 0);
     updateChips();
 
     const payload = {
@@ -1165,7 +1123,6 @@
       }
     } finally {
       showToolStrip(null);
-      els.queuedBadge.classList.add('hidden');
       S.activeTools.clear();
       const wasAborted = stream.aborted;
       S.streaming = null;
@@ -1182,11 +1139,9 @@
           // speak() keeps the bubble in the speaking state until TTS finishes
         } else {
           setActivity('idle');
-          if (S.settings.captions) setCaption(aMsg.content, 7000);
         }
       } else {
         setActivity('idle');
-        if (wasAborted && S.settings.captions) setCaption('', 0);
       }
       if (S.panelOpen && S.tab === 'memory') loadMemory(S.memoryQuery);
     }
@@ -1203,7 +1158,6 @@
     if (S.ttsUtter) {
       stopSpeaking();
       setActivity('idle');
-      if (S.settings.captions && S.captionText) setCaption(S.captionText, 3000);
       return;
     }
     if (S.streaming) {
@@ -1281,7 +1235,6 @@
       const blob = new Blob(state.chunks, { type: state.mime });
       if (blob.size < 1200) {
         showToast("I didn't catch that — tap the bubble and try again.");
-        setCaption('', 0);
         setActivity('idle');
         return;
       }
@@ -1289,7 +1242,6 @@
     };
     rec.start(200);
     setActivity('listening');
-    setCaption('Listening…', 0);
 
     // Gentle voice-activity detection: auto-stop shortly after speech ends.
     try {
@@ -1373,14 +1325,12 @@
       } catch {
         /* ignore */
       }
-      setCaption('', 0);
       setActivity('idle');
     }
   }
 
   async function transcribeAndSend(blob, mime) {
     setActivity('thinking');
-    setCaption('Turning your voice into words…', 0);
     try {
       const res = await fetch(S.settings.serverUrl + '/api/transcribe', {
         method: 'POST',
@@ -1397,15 +1347,12 @@
       const text = String(data.text || '').trim();
       if (!text) {
         showToast("I didn't catch any words — try again.");
-        setCaption('', 0);
         setActivity('idle');
         return;
       }
-      setCaption('', 0);
       setActivity('idle');
       sendMessage(text, { fromVoice: true });
     } catch (err) {
-      setCaption('', 0);
       setActivity('idle');
       showToast(err?.message ? String(err.message) : 'Transcription failed.', 4600);
     }
@@ -1429,7 +1376,6 @@
     let interim = '';
     rec.onstart = () => {
       setActivity('listening');
-      setCaption('Listening…', 0);
     };
     rec.onresult = (e) => {
       interim = '';
@@ -1438,7 +1384,6 @@
         if (e.results[i].isFinal) finalText += t;
         else interim += t;
       }
-      setCaption((finalText + ' ' + interim).trim() || 'Listening…', 0);
     };
     rec.onerror = (e) => {
       const map = {
@@ -1453,7 +1398,6 @@
     rec.onend = () => {
       if (S.webSpeech === rec) S.webSpeech = null;
       const text = (finalText + ' ' + interim).trim();
-      setCaption('', 0);
       if (text) {
         setActivity('idle');
         sendMessage(text, { fromVoice: true });
@@ -1548,14 +1492,12 @@
       u.onstart = () => {
         if (S.ttsUtter === u) {
           setActivity('speaking');
-          if (S.settings.captions) setCaption(clean, 0);
         }
       };
       const finish = () => {
         if (S.ttsUtter !== u) return;
         S.ttsUtter = null;
         clearTimeout(S.ttsGuard);
-        if (S.settings.captions) setCaption(clean, 4200);
         if (!S.streaming) setActivity('idle');
       };
       u.onend = finish;
@@ -1695,7 +1637,6 @@
     els.setToken.value = S.settings.token || '';
     els.setProfile.value = S.settings.profile || 'owner';
     els.setAutoSpeak.checked = Boolean(S.settings.autoSpeak);
-    els.setCaptions.checked = Boolean(S.settings.captions);
     els.setAlwaysOnTop.checked = Boolean(S.settings.alwaysOnTop);
     els.setRate.value = String(S.settings.rate ?? 0.92);
     els.rateValue.textContent = formatRate(S.settings.rate ?? 0.92);
@@ -1764,14 +1705,14 @@
   async function initDesktopInfo() {
     if (!isDesktop) {
       els.btnQuit.style.display = 'none';
-      els.aboutMeta.textContent = 'Web preview · v0.1.0';
+      els.aboutMeta.textContent = 'Web preview · v0.2.0';
       return;
     }
     try {
       const info = await desktop.info();
       els.aboutMeta.textContent = `Desktop v${info.version} · Electron ${info.electron}`;
     } catch {
-      els.aboutMeta.textContent = 'Desktop v0.1.0';
+      els.aboutMeta.textContent = 'Desktop v0.2.0';
     }
     if (S.settings.alwaysOnTop && desktop.setAlwaysOnTop) desktop.setAlwaysOnTop(true);
   }
@@ -1848,10 +1789,6 @@
     // Panel open/close
     els.panelClose.addEventListener('click', closePanel);
     document.querySelectorAll('.tab-btn').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
-
-    // Window controls
-    els.btnMin.addEventListener('click', () => desktop?.minimize?.());
-    els.btnClose.addEventListener('click', () => desktop?.close?.());
 
     // Composer
     els.composer.addEventListener('submit', (e) => {
@@ -2004,12 +1941,6 @@
       els.pitchValue.textContent = formatPitch(S.settings.pitch);
       saveSettings();
     });
-    els.setCaptions.addEventListener('change', () => {
-      S.settings.captions = els.setCaptions.checked;
-      saveSettings();
-      updateCaptionVisibility();
-    });
-
     // Settings: appearance
     els.setAlwaysOnTop.addEventListener('change', async () => {
       S.settings.alwaysOnTop = els.setAlwaysOnTop.checked;

@@ -13,25 +13,7 @@
     <div id="bgGlow" class="bg-glow" aria-hidden="true"></div>
 
     <canvas id="bubbleCanvas" aria-hidden="true"></canvas>
-    <button id="bubbleBtn" class="bubble-hit" type="button" aria-label="NIKO. Single tap to talk, double-tap to open panel."></button>
-
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-dot" id="connDot" aria-hidden="true"></span>
-        <span class="brand-name">NIKO</span>
-        <span class="brand-status" id="statusText">connecting…</span>
-      </div>
-      <div class="win-controls">
-        <button id="btnMin" class="win-btn" type="button" title="Minimize" aria-label="Minimize">&#8211;</button>
-        <button id="btnClose" class="win-btn win-close" type="button" title="Close" aria-label="Close">&#215;</button>
-      </div>
-    </header>
-
-    <div id="stage" aria-live="off">
-      <div id="queuedBadge" class="badge hidden"></div>
-      <div id="hint" class="hint"></div>
-      <div id="caption" class="caption" aria-live="polite"></div>
-    </div>
+    <button id="bubbleBtn" class="bubble-hit" type="button" aria-label="NIKO. Single tap to talk, double-tap for settings."></button>
 
     <section id="panel" class="panel" aria-hidden="true" aria-label="NIKO panel">
       <div class="sheet-grab" aria-hidden="true"></div>
@@ -102,7 +84,6 @@
             <label class="field-label" for="setPitch">Voice depth <span id="pitchValue" class="optional">0.55 · deep</span></label>
             <input id="setPitch" type="range" min="0.4" max="1.3" step="0.05" value="0.55">
             <div class="fineprint">NIKO speaks deep and calm like in the series: automatic mode picks a male voice in the reply's language, and lower depth makes it deeper. Drag right for a brighter, higher voice.</div>
-            <label class="toggle-row"><span>Show captions on screen</span><input id="setCaptions" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
 
             <div class="group-title">Appearance</div>
             <label class="toggle-row"><span>Always on top</span><input id="setAlwaysOnTop" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
@@ -153,7 +134,7 @@
             <div class="about-card">
               <div class="about-title">NIKO — Nero Integrated Knowledge Observer</div>
               <div class="about-text">A local-first AI companion inspired by NIKO from the Turkish series <em>Taşacak Bu Deniz</em>. Runs on your own hardware with a local LLM, remembers what matters across sessions, and can search the web when you ask.</div>
-              <div class="about-meta" id="aboutMeta">Desktop v0.1.0</div>
+              <div class="about-meta" id="aboutMeta">Desktop v0.2.0</div>
             </div>
             <div class="row">
               <button id="btnQuit" class="ghost-btn danger" type="button">Quit NIKO</button>

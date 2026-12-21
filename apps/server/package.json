@@ -1,6 +1,6 @@
 {
   "name": "@niko/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "NIKO — Nero Integrated Knowledge Observer: local-first AI server with persistent memory, context optimizer and internet tools.",
   "type": "module",

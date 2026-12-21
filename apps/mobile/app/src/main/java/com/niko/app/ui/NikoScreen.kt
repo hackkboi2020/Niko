@@ -150,8 +150,6 @@ fun NikoApp(vm: NikoViewModel) {
             )
         }
 
-        TopBar(vm)
-
         if (!vm.panelOpen) {
             NikoBubble(
                 state = vm.visualState,
@@ -159,35 +157,13 @@ fun NikoApp(vm: NikoViewModel) {
                 compact = false,
                 time = time.floatValue,
                 pulseKey = pulseKey,
-                modifier = Modifier.fillMaxSize().padding(top = 46.dp),
+                modifier = Modifier.fillMaxSize(),
                 intensity = vm.vizStrength,
                 vizMode = vm.vizColorMode,
                 vizColor = vm.vizColor,
                 onTap = handleTap,
                 onDoubleTap = handleDoubleTap,
             )
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp)
-                    .padding(bottom = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (vm.captions && vm.caption.isNotBlank() && vm.visualState != "offline") {
-                    Text(
-                        text = vm.caption,
-                        color = TextMain.copy(alpha = 0.93f),
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                }
-                if (vm.visualState == "idle") IdleHint() else Text(vm.hintText, color = TextDim, fontSize = 14.sp, textAlign = TextAlign.Center)
-            }
         } else {
             NikoBubble(
                 state = vm.visualState,
@@ -195,7 +171,7 @@ fun NikoApp(vm: NikoViewModel) {
                 compact = true,
                 time = time.floatValue,
                 pulseKey = pulseKey,
-                modifier = Modifier.fillMaxWidth().height(192.dp).padding(top = 46.dp),
+                modifier = Modifier.fillMaxWidth().height(192.dp),
                 intensity = vm.vizStrength,
                 vizMode = vm.vizColorMode,
                 vizColor = vm.vizColor,
@@ -218,7 +194,7 @@ fun NikoApp(vm: NikoViewModel) {
             }
         }
 
-        if (vm.toast.isNotBlank()) {
+        if (vm.toast.isNotBlank() && vm.panelOpen) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -241,39 +217,6 @@ fun NikoApp(vm: NikoViewModel) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun TopBar(vm: NikoViewModel) {
-    val dotColor = when (vm.visualState) {
-        "offline" -> Color(0xFF707885)
-        "listening" -> Color(0xFF5FE6F0)
-        "thinking" -> Teal
-        else -> Accent
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dotColor))
-        Spacer(Modifier.width(10.dp))
-        Text("NIKO", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-        Spacer(Modifier.width(12.dp))
-        Text(vm.statusText, color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun IdleHint() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("tap", color = TextMain.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(" to talk", color = TextDim, fontSize = 14.sp)
-        Spacer(Modifier.width(14.dp))
-        Box(Modifier.size(3.dp).clip(CircleShape).background(TextFaint))
-        Spacer(Modifier.width(14.dp))
-        Text("double-tap", color = TextMain.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(" for panel", color = TextDim, fontSize = 14.sp)
     }
 }
 
@@ -1017,7 +960,6 @@ private fun SettingsTab(vm: NikoViewModel) {
             steps = 17,
             colors = nikoSliderColors(),
         )
-        ToggleRow("Show captions on screen", vm.captions) { vm.updateCaptions(it) }
         Text(
             "NIKO speaks deep and calm like in the series: automatic mode prefers a male system voice in your language, and lower depth makes it deeper. Tap the bubble to talk; tap again while listening or speaking to stop.",
             color = TextFaint,
@@ -1100,7 +1042,7 @@ private fun SettingsTab(vm: NikoViewModel) {
             )
             Spacer(Modifier.height(8.dp))
             val serverVersion = vm.health?.version ?: "—"
-            Text("Android v0.1.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
+            Text("Android v0.2.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
         }
         Spacer(Modifier.height(18.dp))
     }

@@ -1,6 +1,6 @@
 {
   "name": "@niko/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "NIKO desktop companion — frameless voice-assistant bubble with chat, memory and settings.",
   "main": "electron/main.cjs",

@@ -14,8 +14,8 @@ It runs on your own hardware with a local LLM, remembers what matters across ses
 | App | Path | Stack | What it does |
 | --- | --- | --- | --- |
 | **AI server** | `apps/server` | Node 24 + TypeScript, zero runtime dependencies, built-in SQLite (FTS5) | Talks to Ollama / llama.cpp / LM Studio / any OpenAI-compatible server, keeps memory, compacts context, gives NIKO internet, serves 4 devices at once |
-| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Frameless solid-black window (customizable color, opacity, corner radius, ambient glow) with the subtle NIKO bubble, double-tap panel (Chat / Memory / Settings), deep male voice in/out |
-| **Mobile app** | `apps/mobile` | Kotlin + Jetpack Compose (Android 8+) | Same NIKO bubble and double-tap bottom sheet, native speech recognition + text-to-speech, UDP server discovery |
+| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Seamless frameless window — just the floating NIKO bubble on a solid-black background (customizable color, opacity, corner radius, ambient glow), no other on-screen UI; double-click the bubble for the Chat / Memory / Settings panel; deep male voice in/out |
+| **Mobile app** | `apps/mobile` | Kotlin + Jetpack Compose (Android 8+) | Same seamless NIKO bubble and double-tap bottom sheet, native speech recognition + text-to-speech, UDP server discovery |
 
 All three are built automatically on GitHub Actions — every push produces the server bundle, the Windows `.exe` and the Android `.apk`; every `v*` tag publishes them to a GitHub Release.
 
@@ -135,11 +135,11 @@ Health check: `http://127.0.0.1:8787/api/health`.
 
 ### 2. Desktop app
 
-- Download `NIKO-Desktop-0.1.0-portable.exe` from **Releases** (or the CI artifact) and run it — no install needed.
+- Download `NIKO-Desktop-0.2.0-portable.exe` from **Releases** (or the CI artifact) and run it — no install needed.
 - Or from source: `cd apps/desktop && npm install && npm start`.
 - Browser preview of the renderer only: `npm run preview` → http://127.0.0.1:5173.
 
-On first launch it looks for `http://127.0.0.1:8787`. For a server on another machine: double-tap the bubble → **Settings** → type the URL (or press **Discover**) → **Test**. Install the same server URL, token and profile on every device.
+On first launch it looks for `http://127.0.0.1:8787`. For a server on another machine: double-click the bubble → **Settings** → type the URL (or press **Discover**) → **Test**. Install the same server URL, token and profile on every device.
 
 ### 3. Android app
 
@@ -149,11 +149,14 @@ On first launch it looks for `http://127.0.0.1:8787`. For a server on another ma
 
 ## Using NIKO
 
-- **Tap the bubble** to talk (speech → chat → spoken reply with captions).
-- **Double-tap the bubble** to open the panel: Chat, Memory, Settings. Tap outside / ✕ / Back closes it.
+The main screen shows **only the bubble** — no title bar, no hints, no captions, no status text. Everything else lives behind the panel.
+
+- **Tap the bubble** to talk (speech → chat → spoken reply); replies are spoken aloud, and you can open the panel's Chat tab to read the conversation.
+- **Double-click the bubble (desktop) / double-tap the bubble (Android)** to open the panel: Chat, Memory, Settings. ✕ / Back / Esc closes it.
 - While listening, thinking or speaking, tap the bubble again to stop / hush.
 - **Memory tab:** see what NIKO knows, search, teach it something, forget facts, delete summaries.
-- **Settings:** server URL + Discover + Test, token, profile, TTS on/off, voice / speech rate / voice depth, captions, and Appearance: background color (hex or presets), translucent mode + opacity, ambient glow, visualizer motion strength, visualizer color (automatic mood-following or fixed color with presets), window corner radius.
+- **Settings:** server URL + Discover + Test, token, profile, TTS on/off, voice / speech rate / voice depth, and Appearance: background color (hex or presets), translucent mode + opacity, ambient glow, visualizer motion strength, visualizer color (automatic mood-following or fixed color with presets), window corner radius.
+- **v0.2.0:** seamless bubble-only main screen, deep series-style voice, solid-black default background with appearance controls, calmer visualizer, optional translucent mode, fixed installers for Node 22+.
 
 ## API summary
 
@@ -198,7 +201,7 @@ See [docs/HARDWARE.md](docs/HARDWARE.md) for model choices, RAM/GPU sizing, an o
 **Verified locally during development**
 
 - Server test suite green (21 pass, live web search test gated by `NIKO_LIVE_TESTS=1` verified against real DuckDuckGo earlier).
-- Desktop renderer exercised in headless Chrome against the mock server: idle bubble, double-tap panel, streaming chat, memory add/list, settings status, Esc to close, background color/translucency/hex, visualizer color auto vs fixed, motion strength slider, corner radius — screenshots in `docs/`.
+- Desktop renderer exercised in headless Chrome against the mock server: bubble-only main screen (zero visible text outside the panel), double-click opens the panel, streaming chat, memory add/list, settings status, Esc to close, background color/translucency/hex, visualizer color auto vs fixed, motion strength slider, corner radius — screenshots in `docs/`.
 - Desktop Electron window + Android app have **not** been run on a real device/desktop here (no display session / Android SDK in the build sandbox); they are compiled by CI. Real LLM latency depends on your hardware and model.
 
 ## License
