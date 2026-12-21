@@ -22,16 +22,34 @@ ok() { printf '  \033[32m[ok]\033[0m %s\n' "$1"; }
 warn() { printf '  \033[33m[!]\033[0m %s\n' "$1"; }
 
 say "Checking Node.js"
-if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js 22.5+ is required. Install it from https://nodejs.org or your package manager." >&2
+NODE_BIN="$(command -v node 2>/dev/null || true)"
+if [ -z "$NODE_BIN" ]; then
+  # Git Bash / WSL started from cmd.exe sometimes don't inherit the Windows PATH.
+  for cand in \
+    "/c/Program Files/nodejs/node.exe" \
+    "/c/Program Files (x86)/nodejs/node.exe" \
+    "/mnt/c/Program Files/nodejs/node.exe" \
+    "/mnt/c/Program Files (x86)/nodejs/node.exe" \
+    "$HOME/AppData/Local/Programs/nodejs/node.exe" \
+    "/c/Users/${USER:-$(id -un)}/AppData/Local/Programs/nodejs/node.exe"; do
+    if [ -x "$cand" ]; then NODE_BIN="$cand"; break; fi
+  done
+fi
+if [ -z "$NODE_BIN" ]; then
+  echo "Node.js 22.5+ is required, but 'node' was not found in this shell." >&2
+  echo "  Windows: install from https://nodejs.org, then either run this script from Git Bash," >&2
+  echo "           or use the PowerShell installer:  powershell -ExecutionPolicy Bypass -File install.ps1" >&2
+  echo "  Linux/macOS: install Node.js 22.5+ from https://nodejs.org or your package manager." >&2
   exit 1
 fi
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "Node.js 22.5+ is required (found $(node --version))." >&2
+NODE_VERSION="$("$NODE_BIN" -p 'process.versions.node' 2>/dev/null || true)"
+NODE_MAJOR="${NODE_VERSION%%.*}"
+NODE_MINOR="$(printf '%s' "$NODE_VERSION" | cut -d. -f2)"
+if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "${NODE_MINOR:-0}" -lt 5 ]; }; then
+  echo "Node.js 22.5+ is required (found ${NODE_VERSION:-unknown})." >&2
   exit 1
 fi
-ok "Node.js $(node --version)"
+ok "Node.js v$NODE_VERSION ($NODE_BIN)"
 
 say "Checking Ollama"
 if ! command -v ollama >/dev/null 2>&1; then
@@ -93,4 +111,4 @@ export NIKO_MAX_SESSIONS=4
 export NIKO_DATA_DIR="${NIKO_DATA_DIR:-$PWD/data}"
 echo "  Server URL: http://127.0.0.1:8787  (phones on the same Wi-Fi use this computer's LAN IP)"
 echo "  Press Ctrl+C to stop."
-exec node ./niko-server.mjs
+exec "$NODE_BIN" ./niko-server.mjs

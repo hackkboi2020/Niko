@@ -120,16 +120,35 @@ fun NikoApp(vm: NikoViewModel) {
     }
     BackHandler(enabled = vm.panelOpen) { vm.closePanel() }
 
+    val bg = remember(vm.bgColor) { hexColor(vm.bgColor, Color.Black) }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF08182C), Navy, NavyDeep)))
+            .background(bg)
             .windowInsetsPadding(WindowInsets.systemBars)
     ) {
         val density = LocalDensity.current
         val imeOpen = WindowInsets.ime.getBottom(density) > 0
         val panelHeight: Dp = maxHeight * (if (imeOpen) 0.60f else 0.65f)
         val pulseKey = vm.messages.lastOrNull()?.content?.length ?: 0
+
+        if (vm.visualState != "offline" && vm.ambientGlow > 0.01f) {
+            val aura = paletteFor(vm.visualState, vm.mood, vm.vizColorMode, vm.vizColor)
+            val glowAlpha = (vm.ambientGlow * 0.5f).coerceIn(0f, 0.5f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                aura.halo.copy(alpha = glowAlpha),
+                                aura.halo.copy(alpha = glowAlpha * 0.35f),
+                                Color.Transparent,
+                            )
+                        )
+                    )
+            )
+        }
 
         TopBar(vm)
 
@@ -141,6 +160,9 @@ fun NikoApp(vm: NikoViewModel) {
                 time = time.floatValue,
                 pulseKey = pulseKey,
                 modifier = Modifier.fillMaxSize().padding(top = 46.dp),
+                intensity = vm.vizStrength,
+                vizMode = vm.vizColorMode,
+                vizColor = vm.vizColor,
                 onTap = handleTap,
                 onDoubleTap = handleDoubleTap,
             )
@@ -174,6 +196,9 @@ fun NikoApp(vm: NikoViewModel) {
                 time = time.floatValue,
                 pulseKey = pulseKey,
                 modifier = Modifier.fillMaxWidth().height(192.dp).padding(top = 46.dp),
+                intensity = vm.vizStrength,
+                vizMode = vm.vizColorMode,
+                vizColor = vm.vizColor,
                 onTap = handleTap,
                 onDoubleTap = handleDoubleTap,
             )
@@ -210,7 +235,7 @@ fun NikoApp(vm: NikoViewModel) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xF212233D))
+                        .background(Color(0xF2141416))
                         .border(1.dp, LineSoft, RoundedCornerShape(16.dp))
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 )
@@ -222,7 +247,7 @@ fun NikoApp(vm: NikoViewModel) {
 @Composable
 private fun TopBar(vm: NikoViewModel) {
     val dotColor = when (vm.visualState) {
-        "offline" -> Color(0xFF6B7F99)
+        "offline" -> Color(0xFF707885)
         "listening" -> Color(0xFF5FE6F0)
         "thinking" -> Teal
         else -> Accent
@@ -270,7 +295,7 @@ private fun Panel(vm: NikoViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF071322)).padding(4.dp)) {
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF161618)).padding(4.dp)) {
                 val tabs = listOf("chat" to "Chat", "memory" to "Memory", "settings" to "Settings")
                 for ((key, label) in tabs) {
                     val active = vm.tab == key
@@ -428,7 +453,7 @@ private fun ChipsRow(onPick: (String) -> Unit) {
                 maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xFF0D1B31))
+                    .background(Color(0xFF151517))
                     .border(1.dp, LineSoft, RoundedCornerShape(50))
                     .clickable { onPick(chip) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -459,10 +484,10 @@ private fun MessageRow(vm: NikoViewModel, m: UiMessage, isLast: Boolean) {
                 modifier = Modifier
                     .clip(bubbleShape)
                     .background(
-                        if (isUser) Brush.linearGradient(listOf(Color(0xFF25599B), Color(0xFF1B4478)))
-                        else Brush.linearGradient(listOf(Color(0xFF10213A), Color(0xFF0C1A2E)))
+                        if (isUser) Brush.linearGradient(listOf(Color(0xFF2C3D36), Color(0xFF1F2D28)))
+                        else Brush.linearGradient(listOf(Color(0xFF1B1B1E), Color(0xFF141416)))
                     )
-                    .border(1.dp, if (isUser) Color(0x33A8D0FF) else LineSoft, bubbleShape)
+                    .border(1.dp, if (isUser) Color(0x33A6EAC8) else LineSoft, bubbleShape)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 if (m.streaming && m.content.isEmpty()) {
@@ -569,7 +594,7 @@ private fun ToolStrip(notes: List<ToolNote>) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0xFF0D1B31))
+            .background(Color(0xFF151517))
             .border(1.dp, LineSoft, RoundedCornerShape(50))
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -626,7 +651,7 @@ private fun MemoryTab(vm: NikoViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF0D1B31))
+                .background(Color(0xFF151517))
                 .border(1.dp, LineSoft, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         )
@@ -712,7 +737,7 @@ private fun MemoryTab(vm: NikoViewModel) {
             dismissButton = {
                 TextButton(onClick = { pendingFact = null }) { Text("Cancel", color = TextDim) }
             },
-            containerColor = Color(0xFF0E1D34),
+            containerColor = Color(0xFF151517),
             shape = RoundedCornerShape(22.dp),
         )
     }
@@ -737,7 +762,7 @@ private fun MemoryTab(vm: NikoViewModel) {
             dismissButton = {
                 TextButton(onClick = { pendingSummary = null }) { Text("Cancel", color = TextDim) }
             },
-            containerColor = Color(0xFF0E1D34),
+            containerColor = Color(0xFF151517),
             shape = RoundedCornerShape(22.dp),
         )
     }
@@ -748,7 +773,7 @@ private fun StatCard(label: String, value: Int, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0D1B31))
+            .background(Color(0xFF151517))
             .border(1.dp, LineSoft, RoundedCornerShape(14.dp))
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -788,7 +813,7 @@ private fun FactCard(f: FactItem, onForget: () -> Unit) {
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0D1B31))
+            .background(Color(0xFF151517))
             .border(1.dp, LineSoft, RoundedCornerShape(14.dp))
             .padding(start = 13.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
         verticalAlignment = Alignment.Top,
@@ -829,7 +854,7 @@ private fun SummaryCard(s: SummaryItem, onDelete: () -> Unit) {
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0D1B31))
+            .background(Color(0xFF151517))
             .border(1.dp, LineSoft, RoundedCornerShape(14.dp))
             .padding(start = 13.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
     ) {
@@ -871,6 +896,7 @@ private fun SettingsTab(vm: NikoViewModel) {
     var urlDraft by remember(vm.serverUrl) { mutableStateOf(vm.serverUrl) }
     var tokenDraft by remember { mutableStateOf(vm.token) }
     var profileDraft by remember(vm.profile) { mutableStateOf(vm.profile) }
+    var bgDraft by remember(vm.bgColor) { mutableStateOf(vm.bgColor) }
 
     Column(
         modifier = Modifier
@@ -908,7 +934,7 @@ private fun SettingsTab(vm: NikoViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF07182A))
+                .background(Color(0xFF151517))
                 .border(
                     1.dp,
                     when (ok) {
@@ -977,14 +1003,79 @@ private fun SettingsTab(vm: NikoViewModel) {
             colors = SliderDefaults.colors(
                 thumbColor = Accent,
                 activeTrackColor = Accent,
-                inactiveTrackColor = Color(0xFF1B2C44),
+                inactiveTrackColor = Color(0xFF2A2A2E),
                 activeTickColor = Color(0x3305210F),
                 inactiveTickColor = Color(0x33FFFFFF),
             ),
         )
+        val pitchText = (((vm.voicePitch * 100).roundToInt()).toFloat() / 100f).toString()
+        FieldLabel("Voice depth · ${pitchText} (lower = deeper)")
+        Slider(
+            value = vm.voicePitch,
+            onValueChange = { vm.updateVoicePitch(it) },
+            valueRange = 0.4f..1.3f,
+            steps = 17,
+            colors = nikoSliderColors(),
+        )
         ToggleRow("Show captions on screen", vm.captions) { vm.updateCaptions(it) }
         Text(
-            "Tap the bubble to talk; tap again while it is listening or speaking to stop. Voice input uses your phone's speech recognition, and replies are spoken with the system text-to-speech voice in your language.",
+            "NIKO speaks deep and calm like in the series: automatic mode prefers a male system voice in your language, and lower depth makes it deeper. Tap the bubble to talk; tap again while listening or speaking to stop.",
+            color = TextFaint,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+        )
+
+        GroupTitle("Appearance")
+        FieldLabel("Background color · ${vm.bgColor}")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (hex in listOf("#000000", "#0a0a0c", "#12161c", "#0b1424", "#0d1512", "#1a1114")) {
+                ColorSwatch(hex = hex, selected = vm.bgColor.equals(hex, ignoreCase = true)) { vm.updateBgColor(hex) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlassField(
+                value = bgDraft,
+                onChange = { bgDraft = it },
+                placeholder = "#000000",
+                modifier = Modifier.weight(1f),
+                imeAction = ImeAction.Done,
+                onDone = { if (vm.updateBgColor(bgDraft)) bgDraft = vm.bgColor },
+            )
+            Spacer(Modifier.width(6.dp))
+            PillButton("Set") {
+                if (vm.updateBgColor(bgDraft)) bgDraft = vm.bgColor else vm.showToast("Enter a hex color like #000000")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        FieldLabel("Ambient glow · ${(vm.ambientGlow * 100).roundToInt()}%")
+        Slider(
+            value = vm.ambientGlow,
+            onValueChange = { vm.updateAmbientGlow(it) },
+            valueRange = 0f..1f,
+            steps = 19,
+            colors = nikoSliderColors(),
+        )
+        FieldLabel("Visualizer motion · ${(vm.vizStrength * 100).roundToInt()}%")
+        Slider(
+            value = vm.vizStrength,
+            onValueChange = { vm.updateVizStrength(it) },
+            valueRange = 0f..1f,
+            steps = 19,
+            colors = nikoSliderColors(),
+        )
+        ToggleRow("Visualizer follows NIKO's mood", vm.vizColorMode != "custom") { auto ->
+            vm.updateVizColorMode(if (auto) "auto" else "custom")
+        }
+        FieldLabel(if (vm.vizColorMode == "custom") "Fixed visualizer color" else "Or pick a fixed visualizer color")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (hex in listOf("#7cf29c", "#35e0c4", "#5ab8ff", "#ffc65c", "#ff7a90", "#eaf6ff")) {
+                ColorSwatch(hex = hex, selected = vm.vizColorMode == "custom" && vm.vizColor.equals(hex, ignoreCase = true)) { vm.updateVizColor(hex) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Solid black by default — pick any background color, raise ambient glow for a soft aura around the bubble, and lower visualizer motion for a calmer, fainter pulse. Offline always shows gray.",
             color = TextFaint,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
@@ -995,7 +1086,7 @@ private fun SettingsTab(vm: NikoViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0D1B31))
+                .background(Color(0xFF151517))
                 .border(1.dp, LineSoft, RoundedCornerShape(14.dp))
                 .padding(14.dp),
         ) {
@@ -1028,7 +1119,7 @@ private fun PillButton(
     val bg = if (accent) {
         Brush.horizontalGradient(listOf(AccentBright, AccentDeep))
     } else {
-        Brush.horizontalGradient(listOf(Color(0xFF17293F), Color(0xFF122036)))
+        Brush.horizontalGradient(listOf(Color(0xFF232327), Color(0xFF1A1A1D)))
     }
     val shape = RoundedCornerShape(50)
     Box(
@@ -1111,11 +1202,32 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
                 checkedTrackColor = Accent,
                 checkedBorderColor = Accent,
                 uncheckedThumbColor = TextDim,
-                uncheckedTrackColor = Color(0xFF16283F),
+                uncheckedTrackColor = Color(0xFF333338),
                 uncheckedBorderColor = LineSoft,
             ),
         )
     }
+}
+
+@Composable
+private fun nikoSliderColors() = SliderDefaults.colors(
+    thumbColor = Accent,
+    activeTrackColor = Accent,
+    inactiveTrackColor = Color(0xFF2A2A2E),
+    activeTickColor = Color(0x3305210F),
+    inactiveTickColor = Color(0x33FFFFFF),
+)
+
+@Composable
+private fun ColorSwatch(hex: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(hexColor(hex))
+            .border(if (selected) 2.dp else 1.dp, if (selected) Accent else Color(0x40FFFFFF), CircleShape)
+            .clickable { onClick() }
+    )
 }
 
 @Composable

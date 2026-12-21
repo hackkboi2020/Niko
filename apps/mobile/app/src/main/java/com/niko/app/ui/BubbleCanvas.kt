@@ -46,11 +46,25 @@ val StatePalettes: Map<String, Pal> = mapOf(
     "thinking" to Pal(Color(0xFFC9FFF5), Color(0xFF3AD9CF), Color(0xFF0C6472), Color(0xFFDEFFF9), Color(0xFF647DFF)),
 )
 
-fun paletteFor(state: String, mood: String): Pal {
-    return when (state) {
-        "offline", "listening", "thinking" -> StatePalettes[state] ?: StatePalettes.getValue("offline")
-        else -> MoodPalettes[mood] ?: MoodPalettes.getValue("calm")
+fun hexColor(hex: String, fallback: Color = Color(0xFF7CF29C)): Color {
+    return try {
+        Color(android.graphics.Color.parseColor(hex))
+    } catch (_: Exception) {
+        fallback
     }
+}
+
+fun fixedPalette(base: Color): Pal {
+    fun mix(a: Color, b: Color, t: Float): Color = lerpColor(a, b, t)
+    val white = Color(1f, 1f, 1f, 1f)
+    val black = Color(0f, 0f, 0f, 1f)
+    return Pal(
+        core = mix(base, white, 0.62f),
+        mid = base,
+        dark = mix(base, black, 0.66f),
+        rim = mix(base, white, 0.36f),
+        halo = mix(base, white, 0.18f),
+    )
 }
 
 private fun lerpColor(a: Color, b: Color, t: Float): Color =
@@ -60,6 +74,14 @@ private fun lerpColor(a: Color, b: Color, t: Float): Color =
         blue = a.blue + (b.blue - a.blue) * t,
         alpha = a.alpha + (b.alpha - a.alpha) * t,
     )
+
+fun paletteFor(state: String, mood: String, vizMode: String = "auto", vizColor: String = "#7cf29c"): Pal {
+    return when (state) {
+        "offline" -> StatePalettes.getValue("offline")
+        "listening", "thinking" -> StatePalettes[state] ?: StatePalettes.getValue("offline")
+        else -> if (vizMode == "custom") fixedPalette(hexColor(vizColor)) else MoodPalettes[mood] ?: MoodPalettes.getValue("calm")
+    }
+}
 
 private fun lerpPal(a: Pal, b: Pal, t: Float): Pal {
     val s = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
@@ -73,11 +95,11 @@ private fun lerpPal(a: Pal, b: Pal, t: Float): Pal {
 }
 
 private fun targetAmplitude(state: String): Float = when (state) {
-    "listening" -> 1.0f
-    "thinking" -> 0.68f
-    "speaking" -> 0.82f
-    "offline" -> 0.05f
-    else -> 0.14f
+    "listening" -> 0.62f
+    "thinking" -> 0.42f
+    "speaking" -> 0.44f
+    "offline" -> 0.10f
+    else -> 0.24f
 }
 
 @Composable
@@ -88,10 +110,14 @@ fun NikoBubble(
     time: Float,
     pulseKey: Int,
     modifier: Modifier = Modifier,
+    intensity: Float = 0.35f,
+    vizMode: String = "auto",
+    vizColor: String = "#7cf29c",
     onTap: () -> Unit,
     onDoubleTap: () -> Unit,
 ) {
-    val target = paletteFor(state, mood)
+    val vis = intensity.coerceIn(0f, 1f)
+    val target = paletteFor(state, mood, vizMode, vizColor)
 
     // Animated palette cross-fade.
     var palFrom by remember { mutableStateOf(target) }
@@ -119,8 +145,8 @@ fun NikoBubble(
         if (state == "speaking") {
             while (true) {
                 pulse.snapTo(1f)
-                pulse.animateTo(0f, tween(420))
-                delay(140)
+                pulse.animateTo(0f, tween(560))
+                delay(280)
             }
         }
     }
@@ -147,7 +173,8 @@ fun NikoBubble(
         val cx = w / 2f
         val t = time
         val pal = lerpPal(palFrom, palTo, palT.value)
-        val a = (amp.value + pulse.value * 0.14f).coerceIn(0f, 1.25f)
+        val glow = 0.55f + vis * 0.5f
+        val a = (amp.value + pulse.value * (0.10f + vis * 0.42f)).coerceIn(0f, 1.25f)
 
         val cy: Float
         val baseR: Float
@@ -158,12 +185,13 @@ fun NikoBubble(
             cy = h * 0.445f
             baseR = minOf(w * 0.27f, h * 0.175f, 150.dp.toPx())
         }
-        val r = baseR * (1f + 0.035f * sin(t * 1.6f) + pulse.value * 0.06f)
+        val breathe = (0.018f * sin(t * 1.05f) + 0.010f * sin(t * 0.55f + 1.2f)) * (0.4f + vis * 0.9f)
+        val r = baseR * (1f + breathe + pulse.value * (0.012f + vis * 0.03f))
         val center = Offset(cx, cy)
 
         fun blob(radius: Float, phase: Float): Path {
             val path = Path()
-            val wobble = 0.15f + a * 0.20f
+            val wobble = (0.15f + a * 0.20f) * (0.25f + vis * 0.85f)
             val n = 84
             for (i in 0..n) {
                 val th = (i.toFloat() / n) * (2.0 * PI).toFloat()
@@ -185,8 +213,8 @@ fun NikoBubble(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    pal.halo.copy(alpha = 0.34f + a * 0.10f),
-                    pal.halo.copy(alpha = 0.10f + a * 0.04f),
+                    pal.halo.copy(alpha = (0.30f + a * 0.10f) * glow),
+                    pal.halo.copy(alpha = (0.08f + a * 0.04f) * glow),
                     Color.Transparent,
                 ),
                 center = center,
@@ -201,7 +229,7 @@ fun NikoBubble(
         val backR = r * 1.9f
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(pal.halo.copy(alpha = 0.16f + a * 0.10f), Color.Transparent),
+                colors = listOf(pal.halo.copy(alpha = (0.12f + a * 0.10f) * glow), Color.Transparent),
                 center = center,
                 radius = backR,
             ),
@@ -216,7 +244,7 @@ fun NikoBubble(
                 val phase = ((t * 0.55f) + i / 3f) % 1f
                 val ringR = r * (1.18f + phase * 0.78f)
                 drawCircle(
-                    color = pal.rim.copy(alpha = 0.38f * (1f - phase)),
+                    color = pal.rim.copy(alpha = 0.24f * glow * (1f - phase)),
                     radius = ringR,
                     center = center,
                     style = Stroke(width = max(1.5f, r * 0.012f)),
@@ -229,7 +257,7 @@ fun NikoBubble(
         drawPath(
             path = backPath,
             brush = Brush.radialGradient(
-                colors = listOf(pal.halo.copy(alpha = 0.34f), pal.mid.copy(alpha = 0.16f), Color.Transparent),
+                colors = listOf(pal.halo.copy(alpha = 0.22f * glow), pal.mid.copy(alpha = 0.12f * glow), Color.Transparent),
                 center = Offset(cx + r * 0.06f, cy - r * 0.05f),
                 radius = r * 1.45f,
             ),
@@ -256,7 +284,7 @@ fun NikoBubble(
             val shadeCenter = Offset(cx + r * 0.22f, cy + r * 0.42f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.Transparent, pal.dark.copy(alpha = 0.62f)),
+                    colors = listOf(Color.Transparent, pal.dark.copy(alpha = 0.55f)),
                     center = shadeCenter,
                     radius = r * 1.25f,
                 ),
@@ -266,7 +294,7 @@ fun NikoBubble(
             val hiCenter = Offset(cx - r * 0.33f, cy - r * 0.37f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(pal.core.copy(alpha = 0.72f), Color.Transparent),
+                    colors = listOf(pal.core.copy(alpha = 0.40f), Color.Transparent),
                     center = hiCenter,
                     radius = r * 0.72f,
                 ),
@@ -280,7 +308,7 @@ fun NikoBubble(
                 val sy = cy + r * 0.20f * sin(t * (0.28f + i * 0.10f) + i * 1.7f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(pal.rim.copy(alpha = 0.16f), Color.Transparent),
+                        colors = listOf(pal.rim.copy(alpha = 0.08f), Color.Transparent),
                         center = Offset(sx, sy),
                         radius = r * 0.55f,
                     ),
@@ -294,8 +322,8 @@ fun NikoBubble(
         // Wide rim glow.
         drawPath(
             path = mainPath,
-            color = pal.rim.copy(alpha = 0.20f + a * 0.06f),
-            style = Stroke(width = max(2f, r * 0.13f)),
+            color = pal.rim.copy(alpha = (0.10f + a * 0.06f) * glow),
+            style = Stroke(width = max(2f, r * 0.11f)),
             blendMode = BlendMode.Plus,
         )
 
@@ -303,11 +331,11 @@ fun NikoBubble(
         drawPath(
             path = mainPath,
             brush = Brush.linearGradient(
-                colors = listOf(pal.rim, pal.core.copy(alpha = 0.92f), pal.mid.copy(alpha = 0.85f), pal.rim),
+                colors = listOf(pal.rim, pal.core.copy(alpha = 0.82f), pal.mid.copy(alpha = 0.78f), pal.rim),
                 start = Offset(cx - r, cy - r),
                 end = Offset(cx + r, cy + r),
             ),
-            style = Stroke(width = max(1.8f, r * 0.045f)),
+            style = Stroke(width = max(1.6f, r * 0.036f)),
         )
 
         // Drifting sparks.
@@ -319,9 +347,9 @@ fun NikoBubble(
             val sx = cx + cos(ang) * r * orbit
             val sy = cy + sin(ang) * r * orbit * 0.95f
             val flick = 0.35f + 0.35f * sin(t * 1.3f + i * 1.7f)
-            val dotR = max(1.1f, r * 0.016f) * (1f + 0.4f * sin(seed * 5f))
+            val dotR = max(0.9f, r * 0.012f) * (1f + 0.4f * sin(seed * 5f))
             drawCircle(
-                color = pal.rim.copy(alpha = flick * (0.55f + a * 0.35f)),
+                color = pal.rim.copy(alpha = flick * (0.13f + vis * 0.24f)),
                 radius = dotR,
                 center = Offset(sx, sy),
                 blendMode = BlendMode.Plus,

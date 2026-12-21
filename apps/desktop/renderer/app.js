@@ -23,10 +23,18 @@
     profile: 'owner',
     autoSpeak: true,
     voiceURI: '',
-    rate: 1.0,
+    rate: 0.92,
+    pitch: 0.55,
     alwaysOnTop: true,
     solidBackdrop: true,
     captions: true,
+    bgColor: '#000000',
+    bgOpacity: 0.86,
+    ambientGlow: 0.25,
+    vizStrength: 0.35,
+    vizMode: 'auto',
+    vizColor: '#7cf29c',
+    cornerRadius: 24,
   };
 
   function loadSettings() {
@@ -97,11 +105,13 @@
   const els = {};
   function cacheEls() {
     for (const id of [
-      'app', 'bubbleCanvas', 'bubbleBtn', 'connDot', 'statusText', 'btnMin', 'btnClose', 'queuedBadge', 'hint', 'caption',
+      'app', 'bgGlow', 'bubbleCanvas', 'bubbleBtn', 'connDot', 'statusText', 'btnMin', 'btnClose', 'queuedBadge', 'hint', 'caption',
       'panel', 'panelClose', 'messages', 'chips', 'toolStrip', 'composer', 'chatInput', 'sendBtn',
       'memStats', 'memSearchForm', 'memSearch', 'memAddForm', 'memAddInput', 'factCount', 'summaryCount', 'factsList', 'summariesList', 'memRefresh',
-      'setServerUrl', 'btnDiscover', 'btnTest', 'settingsStatus', 'setToken', 'setProfile', 'setAutoSpeak', 'setVoice', 'setRate', 'rateValue',
-      'setCaptions', 'setAlwaysOnTop', 'setSolid', 'aboutMeta', 'btnQuit', 'toast',
+      'setServerUrl', 'btnDiscover', 'btnTest', 'settingsStatus', 'setToken', 'setProfile', 'setAutoSpeak', 'setVoice', 'setRate', 'rateValue', 'setPitch', 'pitchValue',
+      'setCaptions', 'setAlwaysOnTop', 'setBgColor', 'setBgHex', 'bgSwatches', 'setTranslucent', 'setBgOpacity', 'bgOpacityValue',
+      'setGlow', 'glowValue', 'setVizStrength', 'vizStrengthValue', 'setVizMode', 'setVizColor', 'vizSwatches',
+      'setRadius', 'radiusValue', 'aboutMeta', 'btnQuit', 'toast',
     ]) {
       els[id] = document.getElementById(id);
     }
@@ -214,6 +224,58 @@
   for (const [k, p] of Object.entries(MOOD_PALETTES)) PAL_RGB['mood:' + k] = paletteToRgb(p);
   for (const [k, p] of Object.entries(STATE_PALETTES)) PAL_RGB['state:' + k] = paletteToRgb(p);
 
+  function normalizeHex(value, fallback) {
+    let s = String(value || '').trim();
+    if (!s.startsWith('#')) s = '#' + s;
+    if (/^#[0-9a-f]{3}$/i.test(s)) s = '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : fallback;
+  }
+  function mixRgb(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+  function rgbToHsl([r, g, b]) {
+    r /= 255;
+    g /= 255;
+    b /= 255;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const l = (mx + mn) / 2;
+    if (mx === mn) return [0, 0, l];
+    const d = mx - mn;
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let h;
+    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    return [h / 6, s, l];
+  }
+  function hslToRgb(h, s, l) {
+    const hue = (p, q, t) => {
+      let x = t;
+      if (x < 0) x += 1;
+      if (x > 1) x -= 1;
+      if (x < 1 / 6) return p + (q - p) * 6 * x;
+      if (x < 1 / 2) return q;
+      if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+      return p;
+    };
+    if (s === 0) return [l * 255, l * 255, l * 255];
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [hue(p, q, h + 1 / 3) * 255, hue(p, q, h) * 255, hue(p, q, h - 1 / 3) * 255];
+  }
+  function fixedPalette(hex) {
+    const base = hexToRgb(normalizeHex(hex, '#7cf29c'));
+    const [h, s, l] = rgbToHsl(base);
+    return {
+      core: mixRgb(base, [255, 255, 255], 0.62),
+      mid: base,
+      dark: mixRgb(base, [0, 0, 0], 0.66),
+      rim: mixRgb(base, [255, 255, 255], 0.36),
+      halo: hslToRgb((h + 0.055) % 1, Math.min(1, Math.max(0.25, s * 0.95)), Math.max(0.42, Math.min(0.6, l + 0.1))),
+    };
+  }
+
   function smoothstep(x) {
     const t = Math.max(0, Math.min(1, x));
     return t * t * (3 - 2 * t);
@@ -234,6 +296,9 @@
       this.geo = { cx: 100, cy: 100, r: 60 };
       this.colors = paletteToRgb(MOOD_PALETTES.calm);
       this.lastHit = '';
+      this.lastAura = '';
+      this._fixedHex = '';
+      this._fixedRgb = null;
       this.resize();
     }
 
@@ -255,33 +320,47 @@
       this.pulseAmt = Math.min(1, this.pulseAmt + amount);
     }
 
-    targetKey() {
+    strength() {
+      return Math.max(0, Math.min(1, Number(S.settings.vizStrength ?? 0.35) || 0));
+    }
+
+    targetRgb() {
       const st = visualState();
-      if (st === 'offline') return 'state:offline';
-      if (st === 'listening') return 'state:listening';
-      if (st === 'thinking') return 'state:thinking';
+      if (st === 'offline') return PAL_RGB['state:offline'];
+      if (S.settings.vizMode === 'custom') {
+        const hex = normalizeHex(S.settings.vizColor, '#7cf29c');
+        if (hex !== this._fixedHex || !this._fixedRgb) {
+          this._fixedHex = hex;
+          this._fixedRgb = fixedPalette(hex);
+        }
+        return this._fixedRgb;
+      }
+      if (st === 'listening') return PAL_RGB['state:listening'];
+      if (st === 'thinking') return PAL_RGB['state:thinking'];
       const mood = S.mood?.name && MOOD_PALETTES[S.mood.name] ? S.mood.name : 'calm';
-      return 'mood:' + mood;
+      return PAL_RGB['mood:' + mood];
     }
 
     targetAmp() {
       const st = visualState();
-      if (st === 'offline') return 0.14;
-      if (st === 'listening') return 0.8;
-      if (st === 'thinking') return 0.5;
-      if (st === 'speaking') return 0.54;
-      return 0.33;
+      if (st === 'offline') return 0.1;
+      if (st === 'listening') return 0.62;
+      if (st === 'thinking') return 0.42;
+      if (st === 'speaking') return 0.44;
+      return 0.24;
     }
 
     frame(dt) {
       this.t += dt;
+      const vis = this.strength();
+      this.vis = vis;
       this.pulseAmt *= Math.exp(-dt * 3.4);
-      const targetAmp = this.targetAmp() + this.pulseAmt * 0.55;
+      const targetAmp = this.targetAmp() + this.pulseAmt * (0.1 + vis * 0.42);
       this.amp += (targetAmp - this.amp) * (1 - Math.exp(-dt * 5.5));
       const targetShrink = S.panelOpen ? 1 : 0;
       this.shrink += (targetShrink - this.shrink) * (1 - Math.exp(-dt * 8.5));
 
-      const target = PAL_RGB[this.targetKey()];
+      const target = this.targetRgb();
       const k = 1 - Math.exp(-dt * 3.6);
       for (const key of Object.keys(target)) {
         const cur = this.colors[key];
@@ -290,12 +369,18 @@
         cur[1] += (tgt[1] - cur[1]) * k;
         cur[2] += (tgt[2] - cur[2]) * k;
       }
+      const aura = `${Math.round(this.colors.halo[0])},${Math.round(this.colors.halo[1])},${Math.round(this.colors.halo[2])}`;
+      if (aura !== this.lastAura) {
+        this.lastAura = aura;
+        els.app.style.setProperty('--aura', aura);
+      }
       this.draw();
     }
 
     blobPath(cx, cy, R, time, amp, seed, points = 84) {
       const ctx = this.ctx;
-      const w = 0.42 + amp * 1.18;
+      const vis = this.vis ?? 0.35;
+      const w = (0.38 + amp * 1.1) * (0.1 + vis * 0.55);
       ctx.beginPath();
       for (let i = 0; i <= points; i++) {
         const th = (i / points) * Math.PI * 2;
@@ -323,13 +408,15 @@
       ctx.clearRect(0, 0, w, h);
 
       const e = smoothstep(this.shrink);
+      const vis = this.vis ?? 0.35;
+      const glow = 0.55 + vis * 0.5;
       const closedCy = h * 0.455;
       const openCy = Math.max(118, Math.min(148, h * 0.17));
       const cx = w / 2;
       const cy = closedCy + (openCy - closedCy) * e;
       const closedR = Math.min(w * 0.27, h * 0.175, 150);
       const openR = 44;
-      const breathe = 1 + 0.024 * Math.sin(t * 1.25) + 0.014 * Math.sin(t * 0.63 + 1.2);
+      const breathe = 1 + (0.024 * Math.sin(t * 1.05) + 0.012 * Math.sin(t * 0.55 + 1.2)) * (0.4 + vis * 0.9);
       const r = (closedR + (openR - closedR) * e) * breathe;
       this.geo = { cx, cy, r };
       this.updateHit(cx, cy, r, e);
@@ -338,16 +425,16 @@
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       let g = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 2.55);
-      g.addColorStop(0, rgba(C.halo, 0.4 * (1 - e * 0.45)));
-      g.addColorStop(0.4, rgba(C.halo, 0.15 * (1 - e * 0.45)));
-      g.addColorStop(0.72, rgba(C.halo, 0.045));
+      g.addColorStop(0, rgba(C.halo, 0.24 * glow * (1 - e * 0.45)));
+      g.addColorStop(0.4, rgba(C.halo, 0.09 * glow * (1 - e * 0.45)));
+      g.addColorStop(0.72, rgba(C.halo, 0.028 * glow));
       g.addColorStop(1, rgba(C.halo, 0));
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(cx, cy, r * 2.55, 0, Math.PI * 2);
       ctx.fill();
       g = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 1.7);
-      g.addColorStop(0, rgba(C.mid, 0.24 * (1 - e * 0.35)));
+      g.addColorStop(0, rgba(C.mid, 0.15 * glow * (1 - e * 0.35)));
       g.addColorStop(1, rgba(C.mid, 0));
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -359,8 +446,8 @@
       ctx.save();
       this.blobPath(cx, cy, r * 1.075, t * 0.9, amp * 1.2, 2.4);
       let bg = ctx.createRadialGradient(cx - r * 0.22, cy - r * 0.28, r * 0.1, cx, cy, r * 1.38);
-      bg.addColorStop(0, rgba(C.mid, 0.34));
-      bg.addColorStop(0.62, rgba(C.dark, 0.26));
+      bg.addColorStop(0, rgba(C.mid, 0.2 * glow));
+      bg.addColorStop(0.62, rgba(C.dark, 0.16 * glow));
       bg.addColorStop(1, rgba(C.dark, 0));
       ctx.fillStyle = bg;
       ctx.fill();
@@ -376,8 +463,8 @@
       mg.addColorStop(0.88, rgba(C.dark, 0.9));
       mg.addColorStop(1, rgba(C.dark, 0.97));
       ctx.fillStyle = mg;
-      ctx.shadowColor = rgba(C.halo, 0.6);
-      ctx.shadowBlur = Math.min(70, r * 0.4);
+      ctx.shadowColor = rgba(C.halo, 0.42 * glow);
+      ctx.shadowBlur = Math.min(54, r * 0.34);
       ctx.fill();
       ctx.shadowBlur = 0;
 
@@ -394,8 +481,8 @@
       ctx.fill();
 
       const ig = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, 0, cx - r * 0.3, cy - r * 0.35, r * 0.78);
-      ig.addColorStop(0, rgba(C.core, 0.52));
-      ig.addColorStop(0.45, rgba(C.core, 0.15));
+      ig.addColorStop(0, rgba(C.core, 0.36));
+      ig.addColorStop(0.45, rgba(C.core, 0.1));
       ig.addColorStop(1, rgba(C.core, 0));
       ctx.fillStyle = ig;
       ctx.beginPath();
@@ -409,7 +496,7 @@
         const oy = cy + Math.sin(a * 0.9 + 1) * r * 0.34;
         const rr = r * (0.36 + 0.065 * k);
         const sg = ctx.createRadialGradient(ox, oy, 0, ox, oy, rr);
-        sg.addColorStop(0, rgba(k % 2 ? C.core : C.mid, 0.17));
+        sg.addColorStop(0, rgba(k % 2 ? C.core : C.mid, 0.08));
         sg.addColorStop(1, rgba(C.mid, 0));
         ctx.fillStyle = sg;
         ctx.beginPath();
@@ -422,15 +509,15 @@
       ctx.globalCompositeOperation = 'lighter';
       this.blobPath(cx, cy, r * 1.004, t, amp, 0);
       const rg = ctx.createLinearGradient(cx - r * 0.85, cy - r * 0.85, cx + r * 0.85, cy + r * 0.85);
-      rg.addColorStop(0, rgba(C.core, 0.9));
-      rg.addColorStop(0.34, rgba(C.rim, 0.3));
-      rg.addColorStop(0.66, rgba(C.rim, 0.55));
-      rg.addColorStop(1, rgba(C.rim, 1));
+      rg.addColorStop(0, rgba(C.core, 0.82));
+      rg.addColorStop(0.34, rgba(C.rim, 0.22));
+      rg.addColorStop(0.66, rgba(C.rim, 0.42));
+      rg.addColorStop(1, rgba(C.rim, 0.9));
       ctx.strokeStyle = rg;
-      ctx.lineWidth = Math.max(1.6, r * 0.045);
+      ctx.lineWidth = Math.max(1.4, r * 0.034);
       ctx.stroke();
-      ctx.globalAlpha = 0.22;
-      ctx.lineWidth = Math.max(3.5, r * 0.12);
+      ctx.globalAlpha = 0.09 * glow;
+      ctx.lineWidth = Math.max(3, r * 0.09);
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.restore();
@@ -441,7 +528,7 @@
         ctx.globalCompositeOperation = 'lighter';
         for (let i = 0; i < 2; i++) {
           const ph = (t * 0.75 + i * 0.5) % 1;
-          ctx.strokeStyle = rgba(C.rim, 0.34 * (1 - ph));
+          ctx.strokeStyle = rgba(C.rim, 0.22 * glow * (1 - ph));
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.arc(cx, cy, r * (1.18 + ph * 0.42), 0, Math.PI * 2);
@@ -462,9 +549,9 @@
           const py = cy + Math.sin(ang) * rad * 0.95;
           const tw = 0.35 + 0.45 * Math.sin(t * 1.6 + seed * 3.1);
           if (tw <= 0) continue;
-          ctx.fillStyle = rgba(C.rim, tw * 0.55 * (1 - e));
+          ctx.fillStyle = rgba(C.rim, tw * (0.13 + vis * 0.24) * (1 - e));
           ctx.beginPath();
-          ctx.arc(px, py, 0.9 + 1.3 * ((i % 3) / 2), 0, Math.PI * 2);
+          ctx.arc(px, py, 0.7 + 1.0 * ((i % 3) / 2), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -907,7 +994,7 @@
         if (!text) break;
         msg.content += text;
         if (visualState() !== 'offline' && S.activity === 'thinking') setActivity('speaking');
-        bubblePulse(0.16);
+        bubblePulse(0.1);
         renderMessage(el, msg, true);
         scrollChat();
         if (S.settings.captions) setCaption(msg.content, 0);
@@ -917,7 +1004,7 @@
         S.activeTools.set(ev.data.id, ev.data.display || ev.data.name);
         showToolStrip(ev.data.display || 'Using a tool…');
         if (S.activity !== 'thinking') setActivity('thinking');
-        bubblePulse(0.35);
+        bubblePulse(0.2);
         break;
       }
       case 'tool_end': {
@@ -1400,7 +1487,7 @@
     sel.innerHTML = '';
     const auto = document.createElement('option');
     auto.value = '';
-    auto.textContent = S.voices.length ? 'Automatic (match language)' : 'No system voices detected';
+    auto.textContent = S.voices.length ? 'Automatic (NIKO deep male voice)' : 'No system voices detected';
     sel.appendChild(auto);
     for (const v of S.voices) {
       const o = document.createElement('option');
@@ -1413,6 +1500,9 @@
   function looksTurkish(text) {
     return /[ğşıİçöüĞŞÖÜÇ]/.test(text) || /\b(ve|bir|için|sen|ben|merhaba|evet|hayır|çok|nasıl|neden|şey|değil)\b/i.test(text);
   }
+  const MALE_VOICE_HINT = /\b(male|man|tolga|ahmet|mehmet|emre|burak|kerem|david|mark|guy|george|ryan|christopher|eric|roger|steffan|andrew|brian|alex|daniel|james|thomas|oliver|arthur|liam|william|noah|ethan)\b/i;
+  const FEMALE_VOICE_HINT = /\b(female|zira|hazel|susan|samantha|karen|victoria|emel|filiz|aria|jenny|michelle|monica|paulina|amelie|joanna|salli|kimberly|ivy|kendra|moira|tessa|fiona|serena|allison|ava|sara|zoe|libby|sonia|natasha|clara|elsa|martha)\b/i;
+  const QUALITY_VOICE_HINT = /natural|neural|online|premium|enhanced/i;
   function pickVoice(text) {
     if (S.settings.voiceURI) {
       const chosen = S.voices.find((v) => v.voiceURI === S.settings.voiceURI);
@@ -1420,7 +1510,22 @@
     }
     const lang = looksTurkish(text) ? 'tr' : 'en';
     const matching = S.voices.filter((v) => (v.lang || '').toLowerCase().startsWith(lang));
-    return matching.find((v) => /natural|neural|online/i.test(v.name)) || matching[0] || null;
+    if (!matching.length) return S.voices[0] || null;
+    let best = matching[0];
+    let bestScore = -Infinity;
+    for (const v of matching) {
+      const name = v.name || '';
+      let score = 0;
+      if (QUALITY_VOICE_HINT.test(name)) score += 3;
+      if (MALE_VOICE_HINT.test(name)) score += 6;
+      if (FEMALE_VOICE_HINT.test(name)) score -= 8;
+      if ((v.lang || '').toLowerCase() === (lang === 'tr' ? 'tr-tr' : 'en-us')) score += 1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best;
   }
   function speak(text) {
     if (!('speechSynthesis' in window)) return false;
@@ -1436,8 +1541,8 @@
       } else {
         u.lang = looksTurkish(text) ? 'tr-TR' : 'en-US';
       }
-      u.rate = Number(S.settings.rate) || 1;
-      u.pitch = 1.0;
+      u.rate = Number.isFinite(Number(S.settings.rate)) ? Math.max(0.5, Math.min(1.8, Number(S.settings.rate))) : 0.92;
+      u.pitch = Number.isFinite(Number(S.settings.pitch)) ? Math.max(0.3, Math.min(2, Number(S.settings.pitch))) : 0.55;
       u.volume = 1;
       S.ttsUtter = u;
       u.onstart = () => {
@@ -1592,14 +1697,68 @@
     els.setAutoSpeak.checked = Boolean(S.settings.autoSpeak);
     els.setCaptions.checked = Boolean(S.settings.captions);
     els.setAlwaysOnTop.checked = Boolean(S.settings.alwaysOnTop);
-    els.setSolid.checked = Boolean(S.settings.solidBackdrop);
-    els.setRate.value = String(S.settings.rate || 1);
-    els.rateValue.textContent = Number(S.settings.rate || 1).toFixed(2).replace(/0$/, '') + '×';
+    els.setRate.value = String(S.settings.rate ?? 0.92);
+    els.rateValue.textContent = formatRate(S.settings.rate ?? 0.92);
+    els.setPitch.value = String(S.settings.pitch ?? 0.55);
+    els.pitchValue.textContent = formatPitch(S.settings.pitch ?? 0.55);
+
+    S.settings.bgColor = normalizeHex(S.settings.bgColor, '#000000');
+    S.settings.vizColor = normalizeHex(S.settings.vizColor, '#7cf29c');
+    els.setBgColor.value = S.settings.bgColor;
+    els.setBgHex.value = S.settings.bgColor;
+    els.setTranslucent.checked = !S.settings.solidBackdrop;
+    els.setBgOpacity.value = String(S.settings.bgOpacity ?? 0.86);
+    els.setGlow.value = String(S.settings.ambientGlow ?? 0.25);
+    els.setVizStrength.value = String(S.settings.vizStrength ?? 0.35);
+    els.setVizMode.value = S.settings.vizMode === 'custom' ? 'custom' : 'auto';
+    els.setVizColor.value = S.settings.vizColor;
+    els.setRadius.value = String(S.settings.cornerRadius ?? 24);
     populateVoiceSelect();
+    applyAppearance();
+  }
+
+  function formatRate(value) {
+    return Number(value).toFixed(2).replace(/0$/, '') + '×';
+  }
+  function formatPitch(value) {
+    const n = Number(value);
+    const label = n <= 0.7 ? 'deep' : n <= 0.95 ? 'warm' : n <= 1.1 ? 'natural' : 'bright';
+    return `${n.toFixed(2)} · ${label}`;
+  }
+  function pct(value) {
+    return Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100) + '%';
+  }
+
+  function updateAppearanceLabels() {
+    const st = S.settings;
+    els.bgOpacityValue.textContent = pct(st.solidBackdrop ? 1 : st.bgOpacity);
+    els.glowValue.textContent = pct(st.ambientGlow);
+    els.vizStrengthValue.textContent = pct(st.vizStrength);
+    els.radiusValue.textContent = Math.round(Number(st.cornerRadius ?? 24)) + ' px';
+    els.setBgOpacity.disabled = Boolean(st.solidBackdrop);
+    els.setVizColor.disabled = st.vizMode !== 'custom';
+    els.setBgColor.value = st.bgColor;
+    els.setVizColor.value = st.vizColor;
   }
 
   function applyBackdrop() {
-    els.app.dataset.backdrop = S.settings.solidBackdrop ? 'solid' : 'translucent';
+    applyAppearance();
+  }
+
+  function applyAppearance() {
+    const st = S.settings;
+    st.bgColor = normalizeHex(st.bgColor, '#000000');
+    st.vizColor = normalizeHex(st.vizColor, '#7cf29c');
+    const [r, g, b] = hexToRgb(st.bgColor);
+    const alpha = st.solidBackdrop ? 1 : Math.max(0.3, Math.min(1, Number(st.bgOpacity) || 0.86));
+    els.app.dataset.backdrop = alpha >= 1 ? 'solid' : 'translucent';
+    els.app.style.background = alpha >= 1 ? st.bgColor : `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
+    const rad = Math.max(0, Math.min(36, Math.round(Number(st.cornerRadius ?? 24)) || 0));
+    els.app.style.borderRadius = rad + 'px';
+    els.app.style.borderStyle = rad === 0 ? 'none' : 'solid';
+    const glow = Math.max(0, Math.min(1, Number(st.ambientGlow) || 0));
+    els.bgGlow.style.opacity = String((glow * 0.9).toFixed(3));
+    updateAppearanceLabels();
   }
 
   async function initDesktopInfo() {
@@ -1836,8 +1995,13 @@
       saveSettings();
     });
     els.setRate.addEventListener('input', () => {
-      S.settings.rate = Number(els.setRate.value) || 1;
-      els.rateValue.textContent = S.settings.rate.toFixed(2).replace(/0$/, '') + '×';
+      S.settings.rate = Number(els.setRate.value) || 0.92;
+      els.rateValue.textContent = formatRate(S.settings.rate);
+      saveSettings();
+    });
+    els.setPitch.addEventListener('input', () => {
+      S.settings.pitch = Number(els.setPitch.value) || 0.55;
+      els.pitchValue.textContent = formatPitch(S.settings.pitch);
       saveSettings();
     });
     els.setCaptions.addEventListener('change', () => {
@@ -1858,10 +2022,68 @@
         }
       }
     });
-    els.setSolid.addEventListener('change', () => {
-      S.settings.solidBackdrop = els.setSolid.checked;
+    els.setTranslucent.addEventListener('change', () => {
+      S.settings.solidBackdrop = !els.setTranslucent.checked;
       saveSettings();
-      applyBackdrop();
+      applyAppearance();
+    });
+    const setBg = (hex) => {
+      S.settings.bgColor = normalizeHex(hex, '#000000');
+      els.setBgHex.value = S.settings.bgColor;
+      saveSettings();
+      applyAppearance();
+    };
+    els.setBgColor.addEventListener('input', () => setBg(els.setBgColor.value));
+    els.setBgHex.addEventListener('input', () => {
+      const v = els.setBgHex.value.trim();
+      if (/^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(v)) setBg(v);
+    });
+    els.setBgHex.addEventListener('change', () => {
+      els.setBgHex.value = S.settings.bgColor;
+    });
+    els.bgSwatches.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-bg]');
+      if (b) setBg(b.dataset.bg);
+    });
+    els.setBgOpacity.addEventListener('input', () => {
+      S.settings.bgOpacity = Number(els.setBgOpacity.value) || 0.86;
+      els.bgOpacityValue.textContent = pct(S.settings.bgOpacity);
+      saveSettings();
+      applyAppearance();
+    });
+    els.setGlow.addEventListener('input', () => {
+      S.settings.ambientGlow = Number(els.setGlow.value) || 0;
+      els.glowValue.textContent = pct(S.settings.ambientGlow);
+      saveSettings();
+      applyAppearance();
+    });
+    els.setVizStrength.addEventListener('input', () => {
+      S.settings.vizStrength = Number(els.setVizStrength.value) || 0;
+      els.vizStrengthValue.textContent = pct(S.settings.vizStrength);
+      saveSettings();
+    });
+    els.setVizMode.addEventListener('change', () => {
+      S.settings.vizMode = els.setVizMode.value === 'custom' ? 'custom' : 'auto';
+      saveSettings();
+      applyAppearance();
+    });
+    const setViz = (hex) => {
+      S.settings.vizColor = normalizeHex(hex, '#7cf29c');
+      S.settings.vizMode = 'custom';
+      els.setVizMode.value = 'custom';
+      saveSettings();
+      applyAppearance();
+    };
+    els.setVizColor.addEventListener('input', () => setViz(els.setVizColor.value));
+    els.vizSwatches.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-viz]');
+      if (b) setViz(b.dataset.viz);
+    });
+    els.setRadius.addEventListener('input', () => {
+      S.settings.cornerRadius = Number(els.setRadius.value) || 0;
+      els.radiusValue.textContent = Math.round(S.settings.cornerRadius) + ' px';
+      saveSettings();
+      applyAppearance();
     });
     els.btnQuit.addEventListener('click', () => desktop?.close?.());
 

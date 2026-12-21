@@ -14,7 +14,7 @@ It runs on your own hardware with a local LLM, remembers what matters across ses
 | App | Path | Stack | What it does |
 | --- | --- | --- | --- |
 | **AI server** | `apps/server` | Node 24 + TypeScript, zero runtime dependencies, built-in SQLite (FTS5) | Talks to Ollama / llama.cpp / LM Studio / any OpenAI-compatible server, keeps memory, compacts context, gives NIKO internet, serves 4 devices at once |
-| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Frameless navy window with the animated NIKO bubble, double-tap panel (Chat / Memory / Settings), voice in/out |
+| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Frameless solid-black window (customizable color, opacity, corner radius, ambient glow) with the subtle NIKO bubble, double-tap panel (Chat / Memory / Settings), deep male voice in/out |
 | **Mobile app** | `apps/mobile` | Kotlin + Jetpack Compose (Android 8+) | Same NIKO bubble and double-tap bottom sheet, native speech recognition + text-to-speech, UDP server discovery |
 
 All three are built automatically on GitHub Actions — every push produces the server bundle, the Windows `.exe` and the Android `.apk`; every `v*` tag publishes them to a GitHub Release.
@@ -153,7 +153,7 @@ On first launch it looks for `http://127.0.0.1:8787`. For a server on another ma
 - **Double-tap the bubble** to open the panel: Chat, Memory, Settings. Tap outside / ✕ / Back closes it.
 - While listening, thinking or speaking, tap the bubble again to stop / hush.
 - **Memory tab:** see what NIKO knows, search, teach it something, forget facts, delete summaries.
-- **Settings:** server URL + Discover + Test, token, profile, TTS on/off, voice/rate, captions.
+- **Settings:** server URL + Discover + Test, token, profile, TTS on/off, voice / speech rate / voice depth, captions, and Appearance: background color (hex or presets), translucent mode + opacity, ambient glow, visualizer motion strength, visualizer color (automatic mood-following or fixed color with presets), window corner radius.
 
 ## API summary
 
@@ -175,6 +175,7 @@ When `NIKO_TOKEN` is set, every `/api/*` route except `/api/health` requires `x-
 
 - **Android:** built-in `SpeechRecognizer` + `TextToSpeech` (no extra server setup).
 - **Desktop:** speaks replies with the system voices (Web Speech). Voice input needs a server STT endpoint: set `NIKO_STT_URL` to a whisper.cpp server (`http://127.0.0.1:8081`) or an OpenAI-compatible `/v1/audio/transcriptions` endpoint and `NIKO_STT_MODE=whispercpp|openai`. Without it, type in the Chat tab.
+- **Series-style deep voice (both apps):** the default voice is tuned deep and calm like NIKO in *Taşacak Bu Deniz* — automatic voice selection prefers a male voice in the reply's language, pitch defaults to 0.55, speech rate to 0.92×. Use the **Voice depth** slider in Settings to make it deeper or brighter, or pick a specific voice from the list on desktop.
 
 ## Hardware
 
@@ -197,7 +198,7 @@ See [docs/HARDWARE.md](docs/HARDWARE.md) for model choices, RAM/GPU sizing, an o
 **Verified locally during development**
 
 - Server test suite green (21 pass, live web search test gated by `NIKO_LIVE_TESTS=1` verified against real DuckDuckGo earlier).
-- Desktop renderer exercised in headless Chrome against the mock server: idle bubble, double-tap panel, streaming chat, memory add/list, settings status, Esc to close — screenshots in `docs/`.
+- Desktop renderer exercised in headless Chrome against the mock server: idle bubble, double-tap panel, streaming chat, memory add/list, settings status, Esc to close, background color/translucency/hex, visualizer color auto vs fixed, motion strength slider, corner radius — screenshots in `docs/`.
 - Desktop Electron window + Android app have **not** been run on a real device/desktop here (no display session / Android SDK in the build sandbox); they are compiled by CI. Real LLM latency depends on your hardware and model.
 
 ## License

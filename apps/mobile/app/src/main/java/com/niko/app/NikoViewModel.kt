@@ -13,6 +13,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +54,13 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     var profile by mutableStateOf(prefs.getString("profile", "owner") ?: "owner")
     var autoSpeak by mutableStateOf(prefs.getBoolean("autoSpeak", true))
     var captions by mutableStateOf(prefs.getBoolean("captions", true))
-    var speechRate by mutableStateOf(prefs.getFloat("speechRate", 1.0f))
+    var speechRate by mutableStateOf(prefs.getFloat("speechRate", 0.92f))
+    var voicePitch by mutableStateOf(prefs.getFloat("voicePitch", 0.55f))
+    var bgColor by mutableStateOf(prefs.getString("bgColor", "#000000") ?: "#000000")
+    var ambientGlow by mutableStateOf(prefs.getFloat("ambientGlow", 0.25f))
+    var vizStrength by mutableStateOf(prefs.getFloat("vizStrength", 0.35f))
+    var vizColorMode by mutableStateOf(prefs.getString("vizColorMode", "auto") ?: "auto")
+    var vizColor by mutableStateOf(prefs.getString("vizColor", "#7cf29c") ?: "#7cf29c")
 
     val deviceId: String = prefs.getString("deviceId", null) ?: ("android-" + UUID.randomUUID().toString()).also {
         prefs.edit().putString("deviceId", it).apply()
@@ -192,6 +199,49 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSpeechRate(value: Float) {
         speechRate = value.coerceIn(0.6f, 1.6f)
         prefs.edit().putFloat("speechRate", speechRate).apply()
+    }
+
+    fun updateVoicePitch(value: Float) {
+        voicePitch = value.coerceIn(0.4f, 1.3f)
+        prefs.edit().putFloat("voicePitch", voicePitch).apply()
+    }
+
+    private fun normalizeHex(raw: String): String? {
+        var s = raw.trim().lowercase()
+        if (s.startsWith("#")) s = s.substring(1)
+        if (s.length == 3) s = s.map { "$it$it" }.joinToString("")
+        if (s.length != 6) return null
+        if (s.any { it !in "0123456789abcdef" }) return null
+        return "#$s"
+    }
+
+    fun updateBgColor(raw: String): Boolean {
+        val clean = normalizeHex(raw) ?: return false
+        bgColor = clean
+        prefs.edit().putString("bgColor", clean).apply()
+        return true
+    }
+
+    fun updateAmbientGlow(value: Float) {
+        ambientGlow = value.coerceIn(0f, 1f)
+        prefs.edit().putFloat("ambientGlow", ambientGlow).apply()
+    }
+
+    fun updateVizStrength(value: Float) {
+        vizStrength = value.coerceIn(0f, 1f)
+        prefs.edit().putFloat("vizStrength", vizStrength).apply()
+    }
+
+    fun updateVizColorMode(mode: String) {
+        vizColorMode = if (mode == "custom") "custom" else "auto"
+        prefs.edit().putString("vizColorMode", vizColorMode).apply()
+    }
+
+    fun updateVizColor(raw: String) {
+        val clean = normalizeHex(raw) ?: return
+        vizColor = clean
+        vizColorMode = "custom"
+        prefs.edit().putString("vizColor", clean).putString("vizColorMode", "custom").apply()
     }
 
     /* ============================================================
@@ -751,6 +801,35 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
             .take(1400)
     }
 
+    private val maleVoiceHint = Regex("\\bmale\\b|\\bman\\b|tolga|ahmet|mehmet|emre|kerem|burak", RegexOption.IGNORE_CASE)
+    private val femaleVoiceHint = Regex("female|\\bwoman\\b|emel|filiz", RegexOption.IGNORE_CASE)
+    private val qualityVoiceHint = Regex("natural|neural|premium|enhanced", RegexOption.IGNORE_CASE)
+
+    private fun pickDeepVoice(engine: TextToSpeech, wanted: Locale): Voice? {
+        val all = try {
+            engine.voices
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val lang = wanted.language.lowercase()
+        val matching = all.filter { v -> v.locale.language.lowercase() == lang }
+        if (matching.isEmpty()) return null
+        var best: Voice? = null
+        var bestScore = 0
+        for (v in matching) {
+            val name = v.name ?: ""
+            var score = 0
+            if (qualityVoiceHint.containsMatchIn(name)) score += 3
+            if (maleVoiceHint.containsMatchIn(name)) score += 6
+            if (femaleVoiceHint.containsMatchIn(name)) score -= 8
+            if (score > bestScore) {
+                bestScore = score
+                best = v
+            }
+        }
+        return best
+    }
+
     private fun speakInternal(text: String) {
         val engine = tts
         if (engine == null || !ttsReady) {
@@ -770,6 +849,11 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
                 engine.setLanguage(if (looksTurkish(clean)) Locale.US else wanted)
             }
             engine.setSpeechRate(speechRate)
+            engine.setPitch(voicePitch)
+            try {
+                engine.setVoice(pickDeepVoice(engine, wanted))
+            } catch (_: Exception) {
+            }
             activity = "speaking"
             val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "niko-" + System.nanoTime())
             if (res != TextToSpeech.SUCCESS) {

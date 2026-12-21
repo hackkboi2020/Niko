@@ -31,8 +31,10 @@ if (-not $node) {
   throw "Node.js 22.5+ is required. Install from https://nodejs.org (LTS) and re-run this script."
 }
 $nodeVer = (& node --version).Trim()
-$nodeMajor = [int]($nodeVer.TrimStart('v').Split('.')[0])
-if ($nodeMajor -lt 22) { throw "Node.js 22.5+ is required (found $nodeVer)." }
+$nodeParts = $nodeVer.TrimStart('v').Split('.')
+$nodeMajor = [int]$nodeParts[0]
+$nodeMinor = if ($nodeParts.Length -gt 1) { [int]$nodeParts[1] } else { 0 }
+if ($nodeMajor -lt 22 -or ($nodeMajor -eq 22 -and $nodeMinor -lt 5)) { throw "Node.js 22.5+ is required (found $nodeVer)." }
 Write-Ok "Node.js $nodeVer"
 
 # 2. Locate or install Ollama
@@ -104,6 +106,7 @@ if ($SkipPull) {
 Write-Step "Creating launcher"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $serverCandidates = @(
+  (Join-Path $scriptDir "niko-server.mjs"),
   (Join-Path $scriptDir "..\niko-server.mjs"),
   (Join-Path $scriptDir "..\dist\niko-server.mjs")
 )
