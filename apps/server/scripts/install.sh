@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# NIKO server setup for Linux / macOS desktops and PCs.
+# Usage: ./install.sh [--model qwen3.5:4b] [--context 8192] [--parallel 2] [--skip-pull]
+set -euo pipefail
+
+MODEL="qwen3.5:4b"
+CONTEXT="8192"
+PARALLEL="2"
+SKIP_PULL=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --model) MODEL="$2"; shift 2 ;;
+    --context) CONTEXT="$2"; shift 2 ;;
+    --parallel) PARALLEL="$2"; shift 2 ;;
+    --skip-pull) SKIP_PULL=1; shift ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
+  esac
+done
+
+say() { printf '\n\033[36m==> %s\033[0m\n' "$1"; }
+ok() { printf '  \033[32m[ok]\033[0m %s\n' "$1"; }
+warn() { printf '  \033[33m[!]\033[0m %s\n' "$1"; }
+
+say "Checking Node.js"
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node.js 22.5+ is required. Install it from https://nodejs.org or your package manager." >&2
+  exit 1
+fi
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+if [ "$NODE_MAJOR" -lt 22 ]; then
+  echo "Node.js 22.5+ is required (found $(node --version))." >&2
+  exit 1
+fi
+ok "Node.js $(node --version)"
+
+say "Checking Ollama"
+if ! command -v ollama >/dev/null 2>&1; then
+  warn "Ollama is not installed."
+  echo "  Install it from https://ollama.com/download and re-run, or run NIKO with llama.cpp:"
+  echo "    NIKO_PROVIDER=llamacpp NIKO_LLM_URL=http://127.0.0.1:8080 NIKO_MODEL=$MODEL node niko-server.mjs"
+  exit 1
+fi
+ok "Ollama $(ollama --version 2>/dev/null | head -1)"
+
+say "Configuring Ollama environment for this shell"
+export OLLAMA_NUM_PARALLEL="$PARALLEL"
+export OLLAMA_CONTEXT_LENGTH="$CONTEXT"
+export OLLAMA_MAX_LOADED_MODELS=1
+export OLLAMA_FLASH_ATTENTION=1
+export OLLAMA_KV_CACHE_TYPE=q8_0
+export OLLAMA_KEEP_ALIVE=30m
+SHELL_RC="$HOME/.bashrc"
+[ -n "${ZSH_VERSION:-}" ] && SHELL_RC="$HOME/.zshrc"
+if [ -w "$HOME" ]; then
+  touch "$SHELL_RC"
+  if ! grep -q "OLLAMA_NUM_PARALLEL" "$SHELL_RC" 2>/dev/null; then
+    {
+      echo ""
+      echo "# NIKO local AI server"
+      echo "export OLLAMA_NUM_PARALLEL=$PARALLEL"
+      echo "export OLLAMA_CONTEXT_LENGTH=$CONTEXT"
+      echo "export OLLAMA_MAX_LOADED_MODELS=1"
+      echo "export OLLAMA_FLASH_ATTENTION=1"
+      echo "export OLLAMA_KV_CACHE_TYPE=q8_0"
+      echo "export OLLAMA_KEEP_ALIVE=30m"
+    } >> "$SHELL_RC"
+  fi
+  ok "Saved Ollama variables to $SHELL_RC"
+fi
+
+say "Ensuring Ollama is running"
+if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+  (ollama serve >/dev/null 2>&1 &) || true
+  sleep 3
+fi
+if curl -fsS --max-time 3 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+  ok "Ollama API reachable at http://127.0.0.1:11434"
+else
+  warn "Ollama API not reachable yet. Start it with: ollama serve"
+fi
+
+if [ "$SKIP_PULL" -eq 0 ]; then
+  say "Pulling model $MODEL (large download on first run)"
+  ollama pull "$MODEL" || warn "Pull failed. Check model name (recommended: qwen3.5:4b; small: qwen3.5:2b, qwen3.5:0.8b)."
+else
+  say "Skipping model pull"
+fi
+
+say "Starting NIKO server"
+export NIKO_MODEL="$MODEL"
+export NIKO_CONTEXT_TOKENS="$CONTEXT"
+export NIKO_MAX_SESSIONS=4
+export NIKO_DATA_DIR="${NIKO_DATA_DIR:-$PWD/data}"
+echo "  Server URL: http://127.0.0.1:8787  (phones on the same Wi-Fi use this computer's LAN IP)"
+echo "  Press Ctrl+C to stop."
+exec node ./niko-server.mjs

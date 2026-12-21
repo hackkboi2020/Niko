@@ -1,0 +1,54 @@
+{
+  "name": "@niko/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NIKO desktop companion — frameless voice-assistant bubble with chat, memory and settings.",
+  "main": "electron/main.cjs",
+  "author": "Niko",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "preview": "node tools/preview-server.mjs",
+    "dist:win": "electron-builder --win --x64",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.3.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.niko.desktop",
+    "productName": "NIKO",
+    "copyright": "NIKO — Nero Integrated Knowledge Observer",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "NIKO-Desktop-${version}-portable.${ext}"
+    },
+    "portable": {
+      "artifactName": "NIKO-Desktop-${version}-portable.${ext}",
+      "unpackDirName": "NikoDesktop"
+    },
+    "electronLanguages": ["en-US", "tr"],
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Utility",
+      "icon": "build/icon.png"
+    }
+  }
+}

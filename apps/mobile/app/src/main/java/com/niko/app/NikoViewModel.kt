@@ -1,0 +1,815 @@
+package com.niko.app
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class UiMessage(
+    val id: String,
+    val role: String,
+    val content: String,
+    val meta: String = "",
+    val sources: List<ToolSource> = emptyList(),
+    val streaming: Boolean = false,
+    val error: Boolean = false,
+    val mood: String = "",
+)
+
+data class ToolNote(val id: String, val display: String)
+
+class NikoViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("niko", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+
+    /* ---------- persisted settings ---------- */
+    var serverUrl by mutableStateOf(prefs.getString("serverUrl", "http://127.0.0.1:8787") ?: "http://127.0.0.1:8787")
+    var token by mutableStateOf(prefs.getString("token", "") ?: "")
+    var profile by mutableStateOf(prefs.getString("profile", "owner") ?: "owner")
+    var autoSpeak by mutableStateOf(prefs.getBoolean("autoSpeak", true))
+    var captions by mutableStateOf(prefs.getBoolean("captions", true))
+    var speechRate by mutableStateOf(prefs.getFloat("speechRate", 1.0f))
+
+    val deviceId: String = prefs.getString("deviceId", null) ?: ("android-" + UUID.randomUUID().toString()).also {
+        prefs.edit().putString("deviceId", it).apply()
+    }
+    val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
+
+    /* ---------- connection ---------- */
+    var health by mutableStateOf<HealthInfo?>(null)
+    var serverOk by mutableStateOf(false)
+    var serverError by mutableStateOf("")
+    var needsToken by mutableStateOf(false)
+    var settingsStatus by mutableStateOf("Not checked yet.")
+    var settingsOk by mutableStateOf<Boolean?>(null)
+    var discovering by mutableStateOf(false)
+
+    /* ---------- presence ---------- */
+    var activity by mutableStateOf("idle") // idle | listening | thinking | speaking
+    var mood by mutableStateOf("calm")
+    var panelOpen by mutableStateOf(false)
+    var tab by mutableStateOf("chat")
+    var caption by mutableStateOf("")
+    var toast by mutableStateOf("")
+    var queuedText by mutableStateOf("")
+    var listening by mutableStateOf(false)
+    var partialSpeech by mutableStateOf("")
+
+    /* ---------- chat ---------- */
+    val messages = mutableStateListOf<UiMessage>()
+    var streaming by mutableStateOf(false)
+    val toolNotes = mutableStateListOf<ToolNote>()
+    private var streamCancel: AtomicBoolean? = null
+    private var streamJob: Job? = null
+    private var lastUserText = ""
+
+    /* ---------- memory ---------- */
+    var memory by mutableStateOf<MemorySnapshot?>(null)
+    var memQuery by mutableStateOf("")
+    var memBusy by mutableStateOf(false)
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var recognizer: SpeechRecognizer? = null
+    private var toastJob: Job? = null
+    private var captionJob: Job? = null
+
+    val visualState: String
+        get() = when {
+            !serverOk || needsToken -> "offline"
+            activity == "listening" -> "listening"
+            activity == "thinking" -> "thinking"
+            health?.llmReady != true -> "offline"
+            activity == "speaking" -> "speaking"
+            else -> "idle"
+        }
+
+    val statusText: String
+        get() = when {
+            !serverOk -> "server offline"
+            needsToken -> "token needed"
+            health?.llmReady != true -> "${health?.model ?: "LLM"} · LLM offline"
+            else -> health?.model ?: "online"
+        }
+
+    val hintText: String
+        get() = when (visualState) {
+            "offline" -> when {
+                serverUrl.isBlank() -> "No server URL — double-tap for settings"
+                !serverOk -> "Server offline — double-tap for settings"
+                needsToken -> "Access token needed — double-tap for settings"
+                else -> "LLM offline — double-tap for settings"
+            }
+            "listening" -> "Listening… tap to stop"
+            "thinking" -> queuedText.ifBlank { "Thinking…" }
+            "speaking" -> "Speaking… tap to hush"
+            else -> ""
+        }
+
+    init {
+        initTts()
+        viewModelScope.launch {
+            while (isActive) {
+                refreshHealth()
+                delay(15_000)
+            }
+        }
+    }
+
+    /* ============================================================
+       Settings
+       ============================================================ */
+    private fun normalizeUrl(value: String): String {
+        var s = value.trim()
+        if (s.isEmpty()) return ""
+        if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) s = "http://$s"
+        return s.trimEnd('/')
+    }
+
+    fun setServerUrl(value: String) {
+        serverUrl = normalizeUrl(value)
+        prefs.edit().putString("serverUrl", serverUrl).apply()
+        settingsStatus = "Not checked yet."
+        settingsOk = null
+        viewModelScope.launch { refreshHealth() }
+    }
+
+    fun setToken(value: String) {
+        token = value.trim()
+        prefs.edit().putString("token", token).apply()
+        viewModelScope.launch {
+            refreshHealth()
+            if (serverOk) loadHistory()
+        }
+    }
+
+    fun setProfile(value: String) {
+        val clean = value.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(40)
+        profile = clean.ifEmpty { "owner" }
+        prefs.edit().putString("profile", profile).apply()
+        viewModelScope.launch {
+            loadHistory()
+            loadMemory(memQuery)
+        }
+    }
+
+    fun setAutoSpeak(value: Boolean) {
+        autoSpeak = value
+        prefs.edit().putBoolean("autoSpeak", value).apply()
+        if (!value) stopSpeaking()
+    }
+
+    fun setCaptions(value: Boolean) {
+        captions = value
+        prefs.edit().putBoolean("captions", value).apply()
+    }
+
+    fun setSpeechRate(value: Float) {
+        speechRate = value.coerceIn(0.6f, 1.6f)
+        prefs.edit().putFloat("speechRate", speechRate).apply()
+    }
+
+    /* ============================================================
+       Connection
+       ============================================================ */
+    suspend fun refreshHealth() {
+        val base = serverUrl
+        if (base.isBlank()) {
+            serverOk = false
+            health = null
+            serverError = "No server URL set"
+            return
+        }
+        val wasOnline = serverOk
+        try {
+            val h = withContext(Dispatchers.IO) { NikoApi.health(base) }
+            val changed = base != serverUrl
+            if (changed) return
+            health = h
+            serverOk = true
+            needsToken = false
+            serverError = ""
+            if (!wasOnline) {
+                loadHistory()
+                if (tab == "memory") loadMemory(memQuery)
+            }
+        } catch (e: ApiException) {
+            if (base != serverUrl) return
+            serverOk = false
+            needsToken = e.status == 401 || e.status == 403
+            serverError = if (needsToken) "Access token required" else e.message
+        } catch (e: Exception) {
+            if (base != serverUrl) return
+            serverOk = false
+            needsToken = false
+            serverError = friendlyNetError(e)
+        }
+    }
+
+    private fun friendlyNetError(e: Exception): String {
+        val raw = e.message ?: e.javaClass.simpleName
+        return when {
+            raw.contains("ECONNREFUSED", true) || raw.contains("refused", true) -> "Connection refused — is the NIKO server running?"
+            raw.contains("Unable to resolve host", true) || raw.contains("UnknownHost", true) -> "Host not found — check the server URL or Wi-Fi"
+            raw.contains("timed out", true) || raw.contains("timeout", true) -> "Timed out"
+            else -> raw
+        }
+    }
+
+    fun testConnection() {
+        viewModelScope.launch {
+            settingsStatus = "Checking ${serverUrl.ifBlank { "(no URL)" }} …"
+            settingsOk = null
+            refreshHealth()
+            val h = health
+            settingsOk = serverOk && !needsToken && h != null
+            settingsStatus = when {
+                serverUrl.isBlank() -> "Enter your NIKO server URL first, for example http://192.168.1.20:8787"
+                !serverOk -> "Cannot reach $serverUrl${if (serverError.isNotBlank()) " — $serverError" else ""}."
+                needsToken -> "Server reachable, but it needs an access token. Enter it below and press Test."
+                h == null -> "No response from server."
+                else -> buildString {
+                    append("Connected to NIKO v${h.version}")
+                    append(" · backend ${h.backend.substringBefore(':').ifBlank { h.provider }}")
+                    append(" · model ${h.model}")
+                    if (h.llmReady) append(" · LLM ready") else append(" · LLM offline${if (h.llmDetail.isNotBlank()) " — ${h.llmDetail}" else ""}")
+                    append(" · ${h.maxSessions} simultaneous sessions")
+                    append(" · internet ${if (h.internetOn) "on" else "off"}")
+                }
+            }
+        }
+    }
+
+    fun discoverServers() {
+        if (discovering) return
+        discovering = true
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { Discovery.discover() }
+            discovering = false
+            if (found.isEmpty()) {
+                showToast("No NIKO server found on this Wi-Fi. Check that the server is running and on the same network.")
+            } else {
+                serverUrl = found[0].url
+                prefs.edit().putString("serverUrl", serverUrl).apply()
+                showToast("Found ${found[0].name} at ${found[0].url}")
+                refreshHealth()
+                testConnection()
+            }
+        }
+    }
+
+    /* ============================================================
+       History & memory
+       ============================================================ */
+    private suspend fun loadHistory() {
+        if (streaming) return
+        val base = serverUrl
+        if (base.isBlank() || !serverOk) return
+        try {
+            val rows = withContext(Dispatchers.IO) { NikoApi.history(base, token, profile) }
+            if (base != serverUrl || streaming) return
+            messages.clear()
+            for (r in rows) {
+                if (r.role != "user" && r.role != "assistant") continue
+                messages.add(
+                    UiMessage(
+                        id = "h${r.id}",
+                        role = r.role,
+                        content = r.content,
+                        sources = r.sources,
+                        mood = r.mood,
+                    )
+                )
+            }
+        } catch (e: ApiException) {
+            if (e.status == 401) needsToken = true
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadMemory(query: String = memQuery) {
+        memQuery = query
+        val base = serverUrl
+        if (base.isBlank() || !serverOk) {
+            memBusy = false
+            return
+        }
+        memBusy = true
+        viewModelScope.launch {
+            try {
+                val snap = withContext(Dispatchers.IO) { NikoApi.memory(base, token, profile, query) }
+                if (base == serverUrl) memory = snap
+            } catch (e: ApiException) {
+                if (e.status == 401) needsToken = true
+                showToast(e.message)
+            } catch (e: Exception) {
+                showToast("Could not load memory: ${friendlyNetError(e)}")
+            } finally {
+                memBusy = false
+            }
+        }
+    }
+
+    fun addMemory(text: String) {
+        val clean = text.trim()
+        if (clean.length < 2) return
+        val base = serverUrl
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { NikoApi.addMemory(base, token, profile, clean) }
+                showToast("NIKO will remember that.")
+                loadMemory(memQuery)
+            } catch (e: Exception) {
+                showToast(e.message ?: "Could not save memory")
+            }
+        }
+    }
+
+    fun deleteFact(id: Long) {
+        val base = serverUrl
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { NikoApi.deleteFact(base, token, profile, id) }
+                showToast("Forgotten.")
+                loadMemory(memQuery)
+            } catch (e: Exception) {
+                showToast(e.message ?: "Could not forget")
+            }
+        }
+    }
+
+    fun deleteSummary(id: Long) {
+        val base = serverUrl
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { NikoApi.deleteSummary(base, token, profile, id) }
+                showToast("Summary removed.")
+                loadMemory(memQuery)
+            } catch (e: Exception) {
+                showToast(e.message ?: "Could not remove summary")
+            }
+        }
+    }
+
+    /* ============================================================
+       Chat
+       ============================================================ */
+    fun sendMessage(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty() || streaming) return
+        if (!serverOk || needsToken) {
+            tab = "settings"
+            panelOpen = true
+            showToast(if (needsToken) "Enter the access token in Settings first." else "Server offline — check Settings.")
+            return
+        }
+        stopSpeaking()
+        lastUserText = text
+        messages.add(UiMessage("u" + UUID.randomUUID(), "user", text))
+        val aId = "a" + UUID.randomUUID()
+        messages.add(UiMessage(aId, "assistant", "", streaming = true))
+        streaming = true
+        activity = "thinking"
+        queuedText = ""
+        toolNotes.clear()
+        caption = ""
+        val cancel = AtomicBoolean(false)
+        streamCancel = cancel
+        var turnMood = "calm"
+        val sources = ArrayList<ToolSource>()
+        val base = serverUrl
+        streamJob = viewModelScope.launch {
+            var failed: String? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    NikoApi.streamChat(base, token, profile, deviceId, deviceName, text, cancel) { ev ->
+                        main.post {
+                            when (ev) {
+                                is ChatEvent.Meta -> {}
+                                is ChatEvent.Queued -> queuedText = "Queued · #${ev.position}"
+                                is ChatEvent.Start -> queuedText = ""
+                                is ChatEvent.Token -> {
+                                    updateMessage(aId) { it.copy(content = it.content + ev.text, streaming = true) }
+                                    val cur = messages.firstOrNull { it.id == aId }?.content ?: ""
+                                    if (captions && !panelOpen) caption = cur.takeLast(220)
+                                }
+                                is ChatEvent.ToolStart -> {
+                                    if (toolNotes.none { it.id == ev.id }) toolNotes.add(ToolNote(ev.id, ev.display))
+                                }
+                                is ChatEvent.ToolEnd -> {
+                                    toolNotes.removeAll { it.id == ev.id }
+                                    for (s in ev.sources) if (sources.none { it.url == s.url }) sources.add(s)
+                                }
+                                is ChatEvent.Done -> {
+                                    turnMood = ev.mood.ifBlank { "calm" }
+                                    mood = turnMood
+                                    val steps = if (ev.toolRounds > 0) " · ${ev.toolRounds} web step${if (ev.toolRounds == 1) "" else "s"}" else ""
+                                    val meta = "NIKO · ${formatSeconds(ev.latencyMs)}$steps"
+                                    val allSources = if (ev.sources.isNotEmpty()) ev.sources else sources.toList()
+                                    updateMessage(aId) {
+                                        it.copy(
+                                            content = ev.reply.ifBlank { it.content },
+                                            streaming = false,
+                                            meta = meta,
+                                            sources = allSources,
+                                            mood = turnMood,
+                                        )
+                                    }
+                                    if (autoSpeak) {
+                                        caption = ev.reply
+                                        speakInternal(ev.reply)
+                                    } else if (captions) {
+                                        caption = ev.reply.take(260)
+                                        scheduleCaptionClear(7000)
+                                    }
+                                }
+                                is ChatEvent.Failure -> {
+                                    failed = ev.message
+                                    mood = "error"
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                failed = if (cancel.get()) null else friendlyNetError(e)
+            } finally {
+                withContext(Dispatchers.Main.immediate) {
+                    val err = failed
+                    if (err != null) {
+                        updateMessage(aId) {
+                            it.copy(
+                                content = if (it.content.isBlank()) err else it.content + "\n\n($err)",
+                                streaming = false,
+                                error = it.content.isBlank(),
+                                meta = if (it.content.isBlank()) "" else it.meta,
+                            )
+                        }
+                        mood = "error"
+                        showToast(err)
+                        if (activity == "thinking") activity = "idle"
+                        serverOk = serverOk && !err.contains("refused", true) && !err.contains("resolve", true)
+                        viewModelScope.launch { refreshHealth() }
+                    } else {
+                        updateMessage(aId) { it.copy(streaming = false) }
+                        if (activity == "thinking") activity = "idle"
+                        if (cancel.get() && captions && !panelOpen) {
+                            val partial = messages.firstOrNull { it.id == aId }?.content ?: ""
+                            caption = partial.takeLast(220)
+                            scheduleCaptionClear(3000)
+                        }
+                    }
+                    toolNotes.clear()
+                    queuedText = ""
+                    streaming = false
+                    streamCancel = null
+                    streamJob = null
+                }
+            }
+        }
+    }
+
+    private fun updateMessage(id: String, transform: (UiMessage) -> UiMessage) {
+        val idx = messages.indexOfFirst { it.id == id }
+        if (idx >= 0) messages[idx] = transform(messages[idx])
+    }
+
+    private fun formatSeconds(ms: Long): String {
+        val s = ms / 1000.0
+        return if (s < 10) String.format(Locale.US, "%.1fs", s) else "${Math.round(s)}s"
+    }
+
+    fun retryLast() {
+        if (lastUserText.isNotBlank() && !streaming) {
+            // drop the trailing failed assistant bubble before retrying
+            if (messages.isNotEmpty() && messages.last().role == "assistant") messages.removeAt(messages.size - 1)
+            sendMessage(lastUserText)
+        }
+    }
+
+    fun stopStreaming() {
+        streamCancel?.set(true)
+        streamJob?.cancel()
+        streamCancel = null
+        streamJob = null
+        streaming = false
+        toolNotes.clear()
+        queuedText = ""
+        if (activity == "thinking") activity = "idle"
+        val last = messages.lastOrNull()
+        if (last != null && last.streaming) {
+            updateMessage(last.id) {
+                it.copy(streaming = false, content = it.content.ifBlank { "Stopped." })
+            }
+        }
+    }
+
+    /* ============================================================
+       Panel + bubble tap
+       ============================================================ */
+    fun openPanel() {
+        panelOpen = true
+        caption = ""
+        if (tab == "memory" && memory == null) loadMemory()
+    }
+
+    fun closePanel() {
+        panelOpen = false
+    }
+
+    fun switchTab(next: String) {
+        tab = next
+        if (next == "memory") loadMemory(memQuery)
+    }
+
+    fun onBubbleTap() {
+        when {
+            visualState == "listening" -> stopListening()
+            visualState == "offline" -> {
+                tab = "settings"
+                openPanel()
+            }
+            visualState == "thinking" || streaming -> stopStreaming()
+            visualState == "speaking" -> stopSpeaking()
+            else -> startListening()
+        }
+    }
+
+    fun showToast(message: String) {
+        toast = message
+        toastJob?.cancel()
+        toastJob = viewModelScope.launch {
+            delay(3600)
+            if (toast == message) toast = ""
+        }
+    }
+
+    private fun scheduleCaptionClear(ms: Long) {
+        captionJob?.cancel()
+        captionJob = viewModelScope.launch {
+            delay(ms)
+            caption = ""
+        }
+    }
+
+    /* ============================================================
+       Voice input (Android SpeechRecognizer)
+       ============================================================ */
+    private fun ensureRecognizer(): SpeechRecognizer? {
+        if (recognizer != null) return recognizer
+        if (!SpeechRecognizer.isRecognitionAvailable(getApplication())) return null
+        val r = SpeechRecognizer.createSpeechRecognizer(getApplication())
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                activity = "listening"
+                listening = true
+                partialSpeech = ""
+            }
+
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                listening = false
+            }
+
+            override fun onError(error: Int) {
+                listening = false
+                if (activity == "listening") activity = "idle"
+                partialSpeech = ""
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        if (caption.isBlank()) showToast("Didn't catch that — tap and try again")
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        showToast("Microphone permission is needed for voice input")
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        showToast("Speech recognition needs a network or offline language pack")
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> showToast("Speech recognizer is busy — try again")
+                    else -> {}
+                }
+                if (!streaming && activity == "listening") activity = "idle"
+                caption = ""
+            }
+
+            override fun onResults(results: Bundle?) {
+                listening = false
+                partialSpeech = ""
+                if (activity == "listening") activity = "idle"
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    sendMessage(text)
+                } else {
+                    caption = ""
+                    showToast("Didn't catch that — tap and try again")
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (t.isNotBlank()) {
+                    partialSpeech = t
+                    caption = t
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        recognizer = r
+        return r
+    }
+
+    fun startListening() {
+        if (streaming) return
+        if (activity == "listening") {
+            stopListening()
+            return
+        }
+        val app = getApplication<Application>()
+        if (ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            showToast("Microphone permission is needed for voice input")
+            return
+        }
+        stopSpeaking()
+        val r = ensureRecognizer()
+        if (r == null) {
+            showToast("Speech recognition isn't available on this device — type in Chat instead")
+            openPanel()
+            tab = "chat"
+            return
+        }
+        caption = ""
+        partialSpeech = ""
+        activity = "listening"
+        listening = true
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
+        }
+        try {
+            r.startListening(intent)
+        } catch (e: Exception) {
+            listening = false
+            activity = "idle"
+            showToast("Could not start speech recognition")
+        }
+    }
+
+    fun stopListening() {
+        if (!listening && activity != "listening") return
+        try {
+            recognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        // If no result arrives shortly, fall back to idle.
+        viewModelScope.launch {
+            delay(2500)
+            if (activity == "listening" && !streaming) {
+                listening = false
+                activity = "idle"
+                caption = ""
+            }
+        }
+    }
+
+    /* ============================================================
+       Voice output (Android TextToSpeech)
+       ============================================================ */
+    private fun initTts() {
+        try {
+            tts = TextToSpeech(getApplication()) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            main.post { onSpeechFinished() }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            main.post { onSpeechFinished() }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            main.post { onSpeechFinished() }
+                        }
+                    })
+                }
+            }
+        } catch (_: Exception) {
+            tts = null
+        }
+    }
+
+    private fun onSpeechFinished() {
+        if (activity == "speaking") activity = "idle"
+        if (captionJob == null || !captionJob!!.isActive) scheduleCaptionClear(1600)
+    }
+
+    private fun looksTurkish(text: String): Boolean {
+        if (text.any { it in "ğşıİçöüĞŞÖÜÇ" }) return true
+        return Regex("\\b(ve|bir|için|sen|ben|merhaba|evet|hayır|çok|nasıl|neden|şey|değil)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(text)
+    }
+
+    private fun stripForSpeech(text: String): String {
+        return text
+            .replace(Regex("```[\\s\\S]*?```"), " code block. ")
+            .replace(Regex("\\[([^\\]]+)\\]\\((https?://[^\\s)]+)\\)"), "$1")
+            .replace(Regex("https?://\\S+"), " link ")
+            .replace(Regex("[*_`#>|]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(1400)
+    }
+
+    private fun speakInternal(text: String) {
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            if (activity == "speaking") activity = "idle"
+            if (captions) scheduleCaptionClear(7000)
+            return
+        }
+        val clean = stripForSpeech(text)
+        if (clean.isBlank()) {
+            if (activity == "speaking") activity = "idle"
+            return
+        }
+        try {
+            val wanted = if (looksTurkish(clean)) Locale("tr", "TR") else Locale.getDefault()
+            val langResult = engine.setLanguage(wanted)
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(if (looksTurkish(clean)) Locale.US else wanted)
+            }
+            engine.setSpeechRate(speechRate)
+            activity = "speaking"
+            val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "niko-" + System.nanoTime())
+            if (res != TextToSpeech.SUCCESS) {
+                activity = "idle"
+                if (captions) scheduleCaptionClear(7000)
+            }
+        } catch (_: Exception) {
+            activity = "idle"
+        }
+    }
+
+    fun stopSpeaking() {
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        if (activity == "speaking") activity = "idle"
+        captionJob?.cancel()
+        caption = ""
+    }
+
+    fun replaySpeech() {
+        val last = messages.lastOrNull { it.role == "assistant" && !it.error && it.content.isNotBlank() } ?: return
+        stopSpeaking()
+        caption = last.content
+        speakInternal(last.content)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        streamCancel?.set(true)
+        streamJob?.cancel()
+    }
+}
