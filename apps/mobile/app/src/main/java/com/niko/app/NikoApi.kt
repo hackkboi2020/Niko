@@ -9,7 +9,9 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 
-class ApiException(message: String, val status: Int = 0, val code: String = "") : Exception(message)
+class ApiException(private val msg: String, val status: Int = 0, val code: String = "") : Exception(msg) {
+    override val message: String get() = msg
+}
 
 data class HealthInfo(
     val version: String,
