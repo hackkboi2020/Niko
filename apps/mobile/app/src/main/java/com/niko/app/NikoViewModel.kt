@@ -102,6 +102,11 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val speechBuf = StringBuilder()
+    private var speechInThink = false
+    private var speechPending = 0
+    private var speechSpokeAny = false
+    private var ttsMutedForTurn = false
     private var recognizer: SpeechRecognizer? = null
     private var toastJob: Job? = null
     private var captionJob: Job? = null
@@ -439,6 +444,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         stopSpeaking()
+        ttsMutedForTurn = false
         lastUserText = text
         messages.add(UiMessage("u" + UUID.randomUUID(), "user", text))
         val aId = "a" + UUID.randomUUID()
@@ -465,6 +471,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
                                 is ChatEvent.Start -> queuedText = ""
                                 is ChatEvent.Token -> {
                                     updateMessage(aId) { it.copy(content = it.content + ev.text, streaming = true) }
+                                    if (autoSpeak) feedSpeech(ev.text)
                                     val cur = messages.firstOrNull { it.id == aId }?.content ?: ""
                                     if (captions && !panelOpen) caption = cur.takeLast(220)
                                 }
@@ -492,7 +499,16 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                     if (autoSpeak) {
                                         caption = ev.reply
-                                        speakInternal(ev.reply)
+                                        if (!ttsMutedForTurn) {
+                                            val tail = speechBuf.toString().trim()
+                                            speechBuf.setLength(0)
+                                            speechInThink = false
+                                            if (!speechSpokeAny) {
+                                                speakInternal(ev.reply, flush = true)
+                                            } else if (tail.isNotEmpty()) {
+                                                speakInternal(tail, flush = false)
+                                            }
+                                        }
                                     } else if (captions) {
                                         caption = ev.reply.take(260)
                                         scheduleCaptionClear(7000)
@@ -780,6 +796,8 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onSpeechFinished() {
+        if (speechPending > 0) speechPending--
+        if (speechPending > 0) return
         if (activity == "speaking") activity = "idle"
         if (captionJob == null || !captionJob!!.isActive) scheduleCaptionClear(1600)
     }
@@ -795,7 +813,9 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
             .replace(Regex("```[\\s\\S]*?```"), " code block. ")
             .replace(Regex("\\[([^\\]]+)\\]\\((https?://[^\\s)]+)\\)"), "$1")
             .replace(Regex("https?://\\S+"), " link ")
-            .replace(Regex("[*_`#>|]"), " ")
+            .replace(Regex("[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]"), " ")
+            .replace(Regex("[\\u2600-\\u27BF\\u2B00-\\u2BFF\\uFE0F\\u200D\\u20E3]"), " ")
+            .replace(Regex("[*_`#>|~^]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(1400)
@@ -830,16 +850,54 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         return best
     }
 
-    private fun speakInternal(text: String) {
+    private val sentenceEndRegex = Regex("[.!?…]+[\"')]*\\s+")
+
+    private fun feedSpeech(delta: String) {
+        if (!autoSpeak || ttsMutedForTurn) return
+        if (speechInThink) {
+            val end = delta.indexOf("</think>")
+            if (end < 0) return
+            speechInThink = false
+            speechBuf.append(delta.substring(end + 8))
+        } else {
+            val start = delta.indexOf("<think>")
+            if (start < 0) {
+                speechBuf.append(delta)
+            } else {
+                speechBuf.append(delta.substring(0, start))
+                val rest = delta.substring(start + 7)
+                val end = rest.indexOf("</think>")
+                if (end < 0) speechInThink = true else speechBuf.append(rest.substring(end + 8))
+            }
+        }
+        while (true) {
+            val buf = speechBuf.toString()
+            val m = sentenceEndRegex.find(buf) ?: break
+            val cut = m.range.last + 1
+            val sentence = buf.substring(0, cut).trim()
+            speechBuf.delete(0, cut)
+            if (sentence.isNotEmpty()) speakInternal(sentence, flush = !speechSpokeAny)
+        }
+        if (speechBuf.length > 220) {
+            val buf = speechBuf.toString()
+            var cut = buf.lastIndexOf(' ', 180)
+            if (cut < 40) cut = 180
+            val sentence = buf.substring(0, cut).trim()
+            speechBuf.delete(0, cut)
+            if (sentence.isNotEmpty()) speakInternal(sentence, flush = !speechSpokeAny)
+        }
+    }
+
+    private fun speakInternal(text: String, flush: Boolean = true) {
         val engine = tts
         if (engine == null || !ttsReady) {
-            if (activity == "speaking") activity = "idle"
+            if (activity == "speaking" && speechPending == 0) activity = "idle"
             if (captions) scheduleCaptionClear(7000)
             return
         }
         val clean = stripForSpeech(text)
         if (clean.isBlank()) {
-            if (activity == "speaking") activity = "idle"
+            if (flush && speechPending == 0 && activity == "speaking") activity = "idle"
             return
         }
         try {
@@ -854,18 +912,28 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
                 engine.setVoice(pickDeepVoice(engine, wanted))
             } catch (_: Exception) {
             }
-            activity = "speaking"
-            val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "niko-" + System.nanoTime())
-            if (res != TextToSpeech.SUCCESS) {
-                activity = "idle"
+            val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val res = engine.speak(clean, mode, null, "niko-" + System.nanoTime())
+            if (res == TextToSpeech.SUCCESS) {
+                if (flush) speechPending = 0
+                speechPending++
+                speechSpokeAny = true
+                activity = "speaking"
+            } else if (flush) {
+                if (speechPending == 0) activity = "idle"
                 if (captions) scheduleCaptionClear(7000)
             }
         } catch (_: Exception) {
-            activity = "idle"
+            if (flush && speechPending == 0) activity = "idle"
         }
     }
 
     fun stopSpeaking() {
+        ttsMutedForTurn = true
+        speechBuf.setLength(0)
+        speechInThink = false
+        speechPending = 0
+        speechSpokeAny = false
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -878,8 +946,9 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     fun replaySpeech() {
         val last = messages.lastOrNull { it.role == "assistant" && !it.error && it.content.isNotBlank() } ?: return
         stopSpeaking()
+        ttsMutedForTurn = false
         caption = last.content
-        speakInternal(last.content)
+        speakInternal(last.content, flush = true)
     }
 
     override fun onCleared() {

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../src/config.ts';
+import { createServer } from 'node:http';
 import { createNiko, type NikoRuntime } from '../src/server.ts';
 
 interface Harness {
@@ -21,6 +22,8 @@ async function start(overrides: Record<string, string> = {}, quiet = true): Prom
     NIKO_PORT: '0',
     NIKO_DISCOVERY: 'false',
     NIKO_MOCK_DELAY_MS: '0',
+    NIKO_TTS_URL: 'off',
+    NIKO_STT_URL: 'off',
     NIKO_DB: join(dir, 'niko.db'),
     ...overrides,
   });
@@ -89,7 +92,10 @@ test('health endpoint reports NIKO identity, mock provider, tools, concurrency a
     const data = (await res.json()) as Record<string, any>;
     assert.equal(data.niko, true);
     assert.equal(data.name, 'NIKO');
-    assert.equal(data.fullName, 'Nero Integrated Knowledge Observer');
+    assert.equal(data.fullName, 'Personal AI Companion');
+    assert.ok(data.stt && typeof data.stt.configured === 'boolean');
+    assert.ok(data.tts && typeof data.tts.configured === 'boolean');
+    assert.ok(Array.isArray(data.tts.voices));
     assert.equal(data.provider, 'mock');
     assert.equal(data.llm.reachable, true);
     assert.equal(data.llm.ready, true);
@@ -132,7 +138,7 @@ test('chat streams tokens, greeting personality, and persists history', async ()
     const idRes = await fetch(`${h.url}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'Who are you?' }) });
     const events2 = parseSse(await idRes.text());
     const reply2 = events2.filter((e) => e.event === 'token').map((e) => String(e.data.text)).join('');
-    assert.match(reply2, /Nero Integrated Knowledge Observer/);
+    assert.match(reply2, /personal AI companion/i);
   } finally {
     await h.close();
   }
@@ -331,6 +337,11 @@ test('input validation and STT-not-configured are reported cleanly', async () =>
     const stt = await fetch(`${h.url}/api/transcribe`, { method: 'POST', headers: { 'content-type': 'audio/webm' }, body: Buffer.alloc(500) });
     assert.equal(stt.status, 501);
     assert.equal(((await stt.json()) as { code: string }).code, 'stt_not_configured');
+    const tts = await fetch(`${h.url}/api/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Hello there' }) });
+    assert.equal(tts.status, 501);
+    assert.equal(((await tts.json()) as { code: string }).code, 'tts_not_configured');
+    const ttsEmpty = await fetch(`${h.url}/api/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '   ' }) });
+    assert.equal(ttsEmpty.status, 400);
     const nf = await fetch(`${h.url}/api/nope`);
     assert.equal(nf.status, 404);
     const opts = await fetch(`${h.url}/api/chat`, { method: 'OPTIONS' });
@@ -338,5 +349,56 @@ test('input validation and STT-not-configured are reported cleanly', async () =>
     assert.equal(opts.headers.get('access-control-allow-origin'), '*');
   } finally {
     await h.close();
+  }
+});
+
+test('TTS proxy forwards speech and auto-picks the matching language voice', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const upstream = createServer((req, res) => {
+    if (req.url === '/v1/audio/voices') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ voices: ['en-US-AndrewNeural', 'tr-TR-AhmetNeural', 'ar-SA-HamedNeural'] }));
+      return;
+    }
+    if (req.url === '/v1/audio/speech' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        calls.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': 4 });
+        res.end(Buffer.from([1, 2, 3, 4]));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const port = (upstream.address() as { port: number }).port;
+  const h = await start({ NIKO_TTS_URL: `http://127.0.0.1:${port}`, NIKO_TTS_VOICE: '' });
+  try {
+    const health = (await (await fetch(`${h.url}/api/health`)).json()) as { tts: { configured: boolean; engine: string; voices: string[] } };
+    assert.equal(health.tts.configured, true);
+    assert.equal(health.tts.engine, 'edge');
+    assert.deepEqual(health.tts.voices, ['en-US-AndrewNeural', 'tr-TR-AhmetNeural', 'ar-SA-HamedNeural']);
+
+    const tr = await fetch(`${h.url}/api/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Merhaba, nasılsın?', speed: 0.9 }) });
+    assert.equal(tr.status, 200);
+    assert.equal(tr.headers.get('content-type'), 'audio/mpeg');
+    assert.equal((await tr.arrayBuffer()).byteLength, 4);
+    assert.equal(calls[0].voice, 'tr-TR-AhmetNeural');
+    assert.equal(calls[0].input, 'Merhaba, nasılsın?');
+    assert.equal(calls[0].speed, 0.9);
+
+    const ar = await fetch(`${h.url}/api/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا كيف حالك' }) });
+    assert.equal(ar.status, 200);
+    assert.equal(calls[1].voice, 'ar-SA-HamedNeural');
+
+    const en = await fetch(`${h.url}/api/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Hello there', voice: 'tr-TR-AhmetNeural' }) });
+    assert.equal(en.status, 200);
+    assert.equal(calls[2].voice, 'tr-TR-AhmetNeural');
+  } finally {
+    await h.close();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
   }
 });

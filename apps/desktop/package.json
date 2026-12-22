@@ -1,6 +1,6 @@
 {
   "name": "@niko/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "NIKO desktop companion — frameless voice-assistant bubble with chat, memory and settings.",
   "main": "electron/main.cjs",
@@ -19,7 +19,7 @@
   "build": {
     "appId": "com.niko.desktop",
     "productName": "NIKO",
-    "copyright": "NIKO — Nero Integrated Knowledge Observer",
+    "copyright": "NIKO — your personal AI companion",
     "directories": {
       "output": "dist",
       "buildResources": "build"

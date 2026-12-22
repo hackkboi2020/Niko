@@ -30,6 +30,10 @@ export interface Config {
   sttUrl: string;
   sttMode: 'whispercpp' | 'openai';
   sttModel: string;
+  sttApiKey: string;
+  ttsUrl: string;
+  ttsModel: string;
+  ttsVoice: string;
   llmExtraction: boolean;
   llmSummary: boolean;
   mockDelayMs: number;
@@ -53,7 +57,7 @@ function bool(v: string | undefined, fallback: boolean): boolean {
 }
 
 export const DEFAULT_MODEL = 'qwen3.5:4b';
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const providerRaw = (env.NIKO_PROVIDER ?? 'auto').toLowerCase();
@@ -93,6 +97,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sttUrl: (env.NIKO_STT_URL || '').replace(/\/+$/, ''),
     sttMode: env.NIKO_STT_MODE === 'openai' ? 'openai' : 'whispercpp',
     sttModel: env.NIKO_STT_MODEL || 'whisper-1',
+    sttApiKey: env.NIKO_STT_API_KEY || '',
+    // Empty / "auto" = probe the default local TTS service (Kokoro-FastAPI or voice bridge on :8880).
+    // "off" disables server TTS so clients fall back to their own system voices.
+    ttsUrl: (env.NIKO_TTS_URL || '').trim().replace(/\/+$/, ''),
+    ttsModel: (env.NIKO_TTS_MODEL || '').trim(),
+    ttsVoice: (env.NIKO_TTS_VOICE || '').trim(),
     llmExtraction: bool(env.NIKO_LLM_EXTRACTION, true),
     llmSummary: bool(env.NIKO_LLM_SUMMARY, true),
     mockDelayMs: Math.max(0, num(env.NIKO_MOCK_DELAY_MS, 18)),

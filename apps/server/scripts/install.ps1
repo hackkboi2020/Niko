@@ -15,7 +15,9 @@ param(
   [int]$ContextLength = 8192,
   [int]$Parallel = 2,
   [int]$Port = 8787,
-  [switch]$SkipPull
+  [string]$WhisperModel = "base-q5_1",
+  [switch]$SkipPull,
+  [switch]$SkipVoice
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,7 +104,18 @@ if ($SkipPull) {
   else { Write-Ok "Model $Model is ready" }
 }
 
-# 6. Locate the server bundle and create launcher
+# 6. Optional voice services: natural TTS (edge-tts) + accurate ears (whisper.cpp)
+if ($SkipVoice) {
+  Write-Step "Skipping voice services (-SkipVoice)"
+} else {
+  $voiceSetup = Join-Path $PSScriptRoot "setup-voice.ps1"
+  if (Test-Path $voiceSetup) {
+    try { & $voiceSetup -WhisperModel $WhisperModel }
+    catch { Write-Warn "Voice setup failed: $_ (you can re-run setup-voice.ps1 later; typing and Android voice still work)." }
+  }
+}
+
+# 7. Locate the server bundle and create launcher
 Write-Step "Creating launcher"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $serverCandidates = @(
@@ -120,6 +133,7 @@ $launcher = Join-Path $serverDir "Start-NIKO-Server.cmd"
 $launcherContent = @"
 @echo off
 title NIKO Server
+if exist "%~dp0Start-NIKO-Voice.cmd" call "%~dp0Start-NIKO-Voice.cmd"
 set NIKO_PROVIDER=auto
 set NIKO_MODEL=$Model
 set NIKO_CONTEXT_TOKENS=$ContextLength
@@ -133,7 +147,7 @@ Set-Content -Path $launcher -Value $launcherContent -Encoding ASCII
 Write-Ok "Launcher created: $launcher"
 
 Write-Host "`nNIKO is ready!" -ForegroundColor Green
-Write-Host "  1. Double-click Start-NIKO-Server.cmd (keep the window open)."
+Write-Host "  1. Double-click Start-NIKO-Server.cmd (keep the window open). It also starts voice services if installed."
 Write-Host "  2. Open the NIKO desktop app, double-tap the bubble, set the server URL to http://127.0.0.1:$Port (or use Discover on phones)."
-Write-Host "  3. Optional voice input: set NIKO_STT_URL to a whisper.cpp server. Typing and Android voice work without it."
+Write-Host "  3. Voice: natural neural voice output and whisper.cpp voice input are auto-detected; tap the bubble to talk."
 Write-Host "  Tip: 4GB VRAM? Keep context at 8192 and set Parallel to 1 if answers feel slow.`n"

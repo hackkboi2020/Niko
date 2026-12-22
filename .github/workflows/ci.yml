@@ -35,7 +35,7 @@ jobs:
         run: |
           mkdir -p ../../bundle
           cp dist/niko-server.mjs ../../bundle/
-          cp scripts/install.ps1 scripts/install.sh scripts/termux-setup.sh ../../bundle/
+          cp scripts/install.ps1 scripts/install.sh scripts/termux-setup.sh scripts/setup-voice.ps1 scripts/voice-bridge.py ../../bundle/
           cp scripts/termux-setup.sh ../../bundle/termux-setup.sh
           cp Dockerfile ../../bundle/
           ls -la ../../bundle

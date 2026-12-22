@@ -1,7 +1,8 @@
-import { loadConfig, VERSION, type ProviderKind } from './config.ts';
+import { loadConfig, VERSION } from './config.ts';
 import { createNiko, lanAddresses } from './server.ts';
+import { resolveStt, resolveTts } from './voice.ts';
 
-const HELP = `NIKO — Nero Integrated Knowledge Observer (server)
+const HELP = `NIKO — your personal AI companion (server)
 
 Usage: niko-server [options]
 
@@ -23,7 +24,14 @@ Options:
 
 Environment: NIKO_PROVIDER, NIKO_MODEL, OLLAMA_URL, NIKO_LLM_URL, NIKO_LLM_API_KEY,
 NIKO_CONTEXT_TOKENS, NIKO_MAX_OUTPUT_TOKENS, NIKO_TOKEN, NIKO_DB, NIKO_TOOLS,
-NIKO_STT_URL, NIKO_STT_MODE, TAVILY_API_KEY, BRAVE_API_KEY, NIKO_MAX_SESSIONS.
+NIKO_STT_URL, NIKO_STT_MODE, NIKO_STT_MODEL, NIKO_STT_API_KEY,
+NIKO_TTS_URL, NIKO_TTS_MODEL, NIKO_TTS_VOICE, TAVILY_API_KEY, BRAVE_API_KEY, NIKO_MAX_SESSIONS.
+
+Voice services (both optional, auto-detected on localhost):
+  TTS  Kokoro-FastAPI or OpenAI-compatible /v1/audio/speech on http://127.0.0.1:8880
+       (set NIKO_TTS_URL to point elsewhere, or NIKO_TTS_URL=off to disable)
+  STT  whisper.cpp server on http://127.0.0.1:8081, or an OpenAI-compatible
+       transcription server on http://127.0.0.1:8000 (set NIKO_STT_URL to point elsewhere)
 `;
 
 function parseArgs(argv: string[]): Record<string, string | boolean> {
@@ -81,7 +89,7 @@ async function main(): Promise<void> {
 
   const lines = [
     '',
-    '  ███ NIKO — Nero Integrated Knowledge Observer',
+    '  ███ NIKO — your personal AI companion',
     `  server    v${cfg.version}`,
     `  provider  ${cfg.provider}${cfg.provider === 'mock' ? ' (demo mode)' : ''}   model: ${cfg.model}`,
     `  context   ${cfg.contextTokens} tokens   sessions: ${cfg.maxConcurrentSessions}   queue: ${cfg.maxQueue}`,
@@ -95,7 +103,17 @@ async function main(): Promise<void> {
     const probe = await runtime.provider.probe();
     lines.push(`  llm       ${probe.reachable ? (probe.modelPresent === false ? 'reachable, model missing' : 'ready') : 'not reachable yet'} — ${probe.detail ?? ''}`);
   }
-  if (!cfg.sttUrl) lines.push('  voice     STT not configured (optional: set NIKO_STT_URL; Android uses built-in speech recognition)');
+  const [tts, stt] = await Promise.all([resolveTts(cfg), resolveStt(cfg)]);
+  lines.push(
+    tts?.configured
+      ? `  tts       ${tts.engine} ready — ${tts.url} (${tts.voices.length || 'default'} voices, default ${tts.defaultVoice || 'auto'})`
+      : '  tts       none — clients use their system voice (start Kokoro / voice bridge on :8880 for the natural voice)',
+  );
+  lines.push(
+    stt.configured
+      ? `  stt       ${stt.engine} ready — ${stt.url}`
+      : '  stt       none — start whisper.cpp on :8081 or an OpenAI-compatible STT server on :8000 (or set NIKO_STT_URL; Android uses built-in speech recognition)',
+  );
   lines.push('');
   console.log(lines.join('\n'));
 

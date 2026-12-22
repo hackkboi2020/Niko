@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src http: https:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>NIKO — Nero Integrated Knowledge Observer</title>
+  <title>NIKO — your personal AI companion</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -61,84 +61,114 @@
 
         <div class="tab-pane" id="tab-settings" role="tabpanel">
           <div class="settings-scroll">
-            <div class="group-title">Connection</div>
-            <label class="field-label" for="setServerUrl">Server URL</label>
-            <div class="field-row">
-              <input id="setServerUrl" type="url" placeholder="http://127.0.0.1:8787" spellcheck="false">
-              <button id="btnDiscover" class="mini-btn" type="button">Discover</button>
-              <button id="btnTest" class="mini-btn accent" type="button">Test</button>
-            </div>
-            <div id="settingsStatus" class="settings-status">Not checked yet.</div>
-            <label class="field-label" for="setToken">Access token <span class="optional">(optional — only if your server sets NIKO_TOKEN)</span></label>
-            <input id="setToken" type="password" placeholder="Leave empty if no token" spellcheck="false" autocomplete="off">
-            <label class="field-label" for="setProfile">Memory profile</label>
-            <input id="setProfile" type="text" placeholder="owner" maxlength="40" spellcheck="false">
-            <div class="fineprint">Use the same profile on every device to share one memory. Use different profiles (e.g. one per sister) to keep memories separate.</div>
 
-            <div class="group-title">Voice</div>
-            <label class="toggle-row"><span>Speak replies aloud (TTS)</span><input id="setAutoSpeak" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
-            <label class="field-label" for="setVoice">Voice</label>
-            <select id="setVoice"><option value="">Automatic (NIKO deep male voice)</option></select>
-            <label class="field-label" for="setRate">Speech rate <span id="rateValue" class="optional">0.92×</span></label>
-            <input id="setRate" type="range" min="0.7" max="1.4" step="0.05" value="0.92">
-            <label class="field-label" for="setPitch">Voice depth <span id="pitchValue" class="optional">0.55 · deep</span></label>
-            <input id="setPitch" type="range" min="0.4" max="1.3" step="0.05" value="0.55">
-            <div class="fineprint">NIKO speaks deep and calm like in the series: automatic mode picks a male voice in the reply's language, and lower depth makes it deeper. Drag right for a brighter, higher voice.</div>
+            <section class="sgroup">
+              <div class="sgroup-head">Connection</div>
+              <div class="sgroup-body">
+                <label class="field-label" for="setServerUrl">Server address</label>
+                <div class="field-row">
+                  <input id="setServerUrl" type="url" placeholder="http://127.0.0.1:8787" spellcheck="false">
+                  <button id="btnDiscover" class="mini-btn" type="button">Find</button>
+                  <button id="btnTest" class="mini-btn accent" type="button">Test</button>
+                </div>
+                <div id="settingsStatus" class="settings-status">Not checked yet.</div>
+                <label class="field-label" for="setToken">Access token <span class="optional">only if your server uses NIKO_TOKEN</span></label>
+                <input id="setToken" type="password" placeholder="Leave empty if none" spellcheck="false" autocomplete="off">
+                <label class="field-label" for="setProfile">Memory profile</label>
+                <input id="setProfile" type="text" placeholder="owner" maxlength="40" spellcheck="false">
+                <div class="fineprint">Use the same profile on every device to share one memory. Give each person their own profile to keep memories separate.</div>
+              </div>
+            </section>
 
-            <div class="group-title">Appearance</div>
-            <label class="toggle-row"><span>Always on top</span><input id="setAlwaysOnTop" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
+            <section class="sgroup">
+              <div class="sgroup-head">Voice</div>
+              <div class="sgroup-body">
+                <label class="toggle-row"><span>Speak replies aloud while NIKO answers</span><input id="setAutoSpeak" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
+                <div id="voiceEngine" class="voice-engine">Checking voice engine…</div>
+                <label class="field-label" for="setVoice">Voice</label>
+                <select id="setVoice"><option value="">Automatic</option></select>
+                <label class="field-label" for="setRate">Speed <span id="rateValue" class="optional">0.92×</span></label>
+                <input id="setRate" type="range" min="0.7" max="1.4" step="0.05" value="0.92">
+                <div id="pitchBlock">
+                  <label class="field-label" for="setPitch">Voice depth <span id="pitchValue" class="optional">0.55 · deep</span></label>
+                  <input id="setPitch" type="range" min="0.4" max="1.3" step="0.05" value="0.55">
+                </div>
+                <div id="voiceHint" class="fineprint">Automatic mode prefers a deep male system voice in the reply's language.</div>
+              </div>
+            </section>
 
-            <label class="field-label" for="setBgColor">Background color</label>
-            <div class="swatch-row" id="bgSwatches" role="group" aria-label="Background presets">
-              <button class="swatch" type="button" data-bg="#000000" title="Black" style="--c:#000000"></button>
-              <button class="swatch" type="button" data-bg="#0a0a0c" title="Near black" style="--c:#0a0a0c"></button>
-              <button class="swatch" type="button" data-bg="#12161c" title="Charcoal" style="--c:#12161c"></button>
-              <button class="swatch" type="button" data-bg="#0b1424" title="Deep navy" style="--c:#0b1424"></button>
-              <button class="swatch" type="button" data-bg="#0d1512" title="Forest black" style="--c:#0d1512"></button>
-              <button class="swatch" type="button" data-bg="#1a1114" title="Wine black" style="--c:#1a1114"></button>
-            </div>
-            <div class="field-row color-row">
-              <input id="setBgColor" type="color" value="#000000" aria-label="Custom background color">
-              <input id="setBgHex" type="text" maxlength="7" spellcheck="false" placeholder="#000000" aria-label="Background color hex">
-            </div>
-            <label class="toggle-row"><span>Translucent background</span><input id="setTranslucent" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
-            <label class="field-label" for="setBgOpacity">Background opacity <span id="bgOpacityValue" class="optional">86%</span></label>
-            <input id="setBgOpacity" type="range" min="0.4" max="1" step="0.02" value="0.86">
-            <label class="field-label" for="setGlow">Ambient glow <span id="glowValue" class="optional">25%</span></label>
-            <input id="setGlow" type="range" min="0" max="1" step="0.01" value="0.25">
+            <section class="sgroup">
+              <div class="sgroup-head">Background</div>
+              <div class="sgroup-body">
+                <label class="toggle-row"><span>Translucent background</span><input id="setTranslucent" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
+                <label class="field-label" for="setBgColor">Background color</label>
+                <div class="swatch-row" id="bgSwatches" role="group" aria-label="Background presets">
+                  <button class="swatch" type="button" data-bg="#000000" title="Black" style="--c:#000000"></button>
+                  <button class="swatch" type="button" data-bg="#0a0a0c" title="Near black" style="--c:#0a0a0c"></button>
+                  <button class="swatch" type="button" data-bg="#12161c" title="Charcoal" style="--c:#12161c"></button>
+                  <button class="swatch" type="button" data-bg="#0b1424" title="Deep navy" style="--c:#0b1424"></button>
+                  <button class="swatch" type="button" data-bg="#0d1512" title="Forest black" style="--c:#0d1512"></button>
+                  <button class="swatch" type="button" data-bg="#1a1114" title="Wine black" style="--c:#1a1114"></button>
+                </div>
+                <div class="field-row color-row">
+                  <input id="setBgColor" type="color" value="#000000" aria-label="Custom background color">
+                  <input id="setBgHex" type="text" maxlength="7" spellcheck="false" placeholder="#000000" aria-label="Background color hex">
+                </div>
+                <label class="field-label" for="setBgOpacity">Background opacity <span id="bgOpacityValue" class="optional">86%</span></label>
+                <input id="setBgOpacity" type="range" min="0.4" max="1" step="0.02" value="0.86">
+                <label class="field-label" for="setGlow">Ambient glow <span id="glowValue" class="optional">25%</span></label>
+                <input id="setGlow" type="range" min="0" max="1" step="0.01" value="0.25">
+              </div>
+            </section>
 
-            <label class="field-label" for="setVizStrength">Visualizer motion <span id="vizStrengthValue" class="optional">35%</span></label>
-            <input id="setVizStrength" type="range" min="0" max="1" step="0.01" value="0.35">
-            <label class="field-label" for="setVizMode">Visualizer color</label>
-            <div class="field-row">
-              <select id="setVizMode">
-                <option value="auto">Automatic (follows NIKO's mood)</option>
-                <option value="custom">Fixed color</option>
-              </select>
-              <input id="setVizColor" type="color" value="#7cf29c" aria-label="Custom visualizer color">
-            </div>
-            <div class="swatch-row" id="vizSwatches" role="group" aria-label="Visualizer color presets">
-              <button class="swatch" type="button" data-viz="#7cf29c" title="NIKO green" style="--c:#7cf29c"></button>
-              <button class="swatch" type="button" data-viz="#35e0c4" title="Teal" style="--c:#35e0c4"></button>
-              <button class="swatch" type="button" data-viz="#5ab8ff" title="Blue" style="--c:#5ab8ff"></button>
-              <button class="swatch" type="button" data-viz="#ffc65c" title="Amber" style="--c:#ffc65c"></button>
-              <button class="swatch" type="button" data-viz="#ff7a90" title="Rose" style="--c:#ff7a90"></button>
-              <button class="swatch" type="button" data-viz="#eaf6ff" title="White" style="--c:#eaf6ff"></button>
-            </div>
+            <section class="sgroup">
+              <div class="sgroup-head">Visualizer</div>
+              <div class="sgroup-body">
+                <label class="field-label" for="setVizStrength">Reaction strength <span id="vizStrengthValue" class="optional">35%</span></label>
+                <input id="setVizStrength" type="range" min="0" max="1" step="0.01" value="0.35">
+                <label class="field-label" for="setVizMode">Color mode</label>
+                <div class="field-row">
+                  <select id="setVizMode">
+                    <option value="auto">Automatic (follows NIKO's mood)</option>
+                    <option value="custom">Fixed color</option>
+                  </select>
+                  <input id="setVizColor" type="color" value="#7cf29c" aria-label="Custom visualizer color">
+                </div>
+                <div class="swatch-row" id="vizSwatches" role="group" aria-label="Visualizer color presets">
+                  <button class="swatch" type="button" data-viz="#7cf29c" title="NIKO green" style="--c:#7cf29c"></button>
+                  <button class="swatch" type="button" data-viz="#35e0c4" title="Teal" style="--c:#35e0c4"></button>
+                  <button class="swatch" type="button" data-viz="#5ab8ff" title="Blue" style="--c:#5ab8ff"></button>
+                  <button class="swatch" type="button" data-viz="#ffc65c" title="Amber" style="--c:#ffc65c"></button>
+                  <button class="swatch" type="button" data-viz="#ff7a90" title="Rose" style="--c:#ff7a90"></button>
+                  <button class="swatch" type="button" data-viz="#eaf6ff" title="White" style="--c:#eaf6ff"></button>
+                </div>
+                <div class="fineprint">Automatic shifts the bubble color with NIKO's mood. Offline always shows gray.</div>
+              </div>
+            </section>
 
-            <label class="field-label" for="setRadius">Window corners <span id="radiusValue" class="optional">24 px</span></label>
-            <input id="setRadius" type="range" min="0" max="32" step="1" value="24">
-            <div class="fineprint">Solid by default — pick any background color, or turn on "Translucent background" to let your desktop show through. "Automatic" shifts the bubble color with NIKO's mood: calm green, happy lime, curious teal, gentle blue, protective amber, concerned orange, error coral. Offline always shows gray.</div>
+            <section class="sgroup">
+              <div class="sgroup-head">Window</div>
+              <div class="sgroup-body">
+                <label class="toggle-row"><span>Always on top</span><input id="setAlwaysOnTop" type="checkbox"><span class="switch" aria-hidden="true"></span></label>
+                <label class="field-label" for="setRadius">Window corners <span id="radiusValue" class="optional">24 px</span></label>
+                <input id="setRadius" type="range" min="0" max="32" step="1" value="24">
+              </div>
+            </section>
 
-            <div class="group-title">About</div>
-            <div class="about-card">
-              <div class="about-title">NIKO — Nero Integrated Knowledge Observer</div>
-              <div class="about-text">A local-first AI companion inspired by NIKO from the Turkish series <em>Taşacak Bu Deniz</em>. Runs on your own hardware with a local LLM, remembers what matters across sessions, and can search the web when you ask.</div>
-              <div class="about-meta" id="aboutMeta">Desktop v0.2.0</div>
-            </div>
-            <div class="row">
-              <button id="btnQuit" class="ghost-btn danger" type="button">Quit NIKO</button>
-            </div>
+            <section class="sgroup">
+              <div class="sgroup-head">About</div>
+              <div class="sgroup-body">
+                <div class="about-card">
+                  <div class="about-title">NIKO</div>
+                  <div class="about-text">Your personal AI companion. Runs on your own hardware with a local LLM, remembers what matters across sessions, and can search the web when you ask.</div>
+                  <div class="about-meta" id="aboutMeta">Desktop v0.3.0</div>
+                </div>
+                <div class="row">
+                  <button id="btnQuit" class="ghost-btn danger" type="button">Quit NIKO</button>
+                </div>
+              </div>
+            </section>
+
           </div>
         </div>
       </div>

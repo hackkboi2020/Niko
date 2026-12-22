@@ -961,7 +961,7 @@ private fun SettingsTab(vm: NikoViewModel) {
             colors = nikoSliderColors(),
         )
         Text(
-            "NIKO speaks deep and calm like in the series: automatic mode prefers a male system voice in your language, and lower depth makes it deeper. Tap the bubble to talk; tap again while listening or speaking to stop.",
+            "Automatic mode prefers a deep male system voice in your language, and lower depth makes it deeper. Emojis are skipped from speech. Tap the bubble to talk; tap again while listening or speaking to stop.",
             color = TextFaint,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
@@ -1032,17 +1032,17 @@ private fun SettingsTab(vm: NikoViewModel) {
                 .border(1.dp, LineSoft, RoundedCornerShape(14.dp))
                 .padding(14.dp),
         ) {
-            Text("NIKO — Nero Integrated Knowledge Observer", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("NIKO", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "A local-first AI companion inspired by NIKO from the Turkish series Taşacak Bu Deniz. Runs on your own hardware with a local LLM, remembers what matters across sessions, and can search the web when you ask.",
+                "Your personal AI companion. Runs on your own hardware with a local LLM, remembers what matters across sessions, and can search the web when you ask.",
                 color = TextDim,
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
             )
             Spacer(Modifier.height(8.dp))
             val serverVersion = vm.health?.version ?: "—"
-            Text("Android v0.2.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
+            Text("Android v0.3.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
         }
         Spacer(Modifier.height(18.dp))
     }

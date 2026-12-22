@@ -7,6 +7,7 @@ import { NikoDb } from './db.ts';
 import { NikoMemory } from './memory.ts';
 import { AutoProvider, createProvider } from './providers.ts';
 import type { Provider } from './types.ts';
+import { clampSpeed, clampSpeechText, pickAutoVoice, resolveStt, resolveTts } from './voice.ts';
 
 export class HttpError extends Error {
   constructor(
@@ -183,11 +184,12 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
       )
       .get() as { messages: number; facts: number; summaries: number; profiles: number; devices: number };
     const modelPresent = probe.modelPresent !== false;
+    const [tts, stt] = await Promise.all([resolveTts(cfg), resolveStt(cfg)]);
     return {
       ok: true,
       niko: true,
       name: 'NIKO',
-      fullName: 'Nero Integrated Knowledge Observer',
+      fullName: 'Personal AI Companion',
       version: cfg.version,
       provider: provider.name,
       backend: kind,
@@ -204,7 +206,14 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
         search: cfg.tavilyApiKey ? 'tavily' : cfg.braveApiKey ? 'brave' : 'duckduckgo+wikipedia',
         fetch: cfg.enableTools,
       },
-      stt: { configured: Boolean(cfg.sttUrl), mode: cfg.sttUrl ? cfg.sttMode : 'none' },
+      stt: { configured: stt.configured, mode: stt.configured ? stt.mode : 'none', engine: stt.engine },
+      tts: {
+        configured: Boolean(tts?.configured),
+        engine: tts?.configured ? tts.engine : 'none',
+        model: tts?.configured ? tts.model : '',
+        voices: tts?.configured ? tts.voices : [],
+        defaultVoice: tts?.configured ? tts.defaultVoice : '',
+      },
       concurrency: gate.stats(),
       context: {
         contextTokens: cfg.contextTokens,
@@ -314,10 +323,11 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
   }
 
   async function handleTranscribe(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!cfg.sttUrl) {
+    const stt = await resolveStt(cfg);
+    if (!stt.configured || !stt.url) {
       throw new HttpError(
         501,
-        'Speech-to-text is not configured on this NIKO server. Set NIKO_STT_URL to a whisper.cpp or OpenAI-compatible STT endpoint, or use the Android app (built-in speech recognition) or type in the chat panel.',
+        'Speech-to-text is not configured on this NIKO server. Set NIKO_STT_URL to a whisper.cpp or OpenAI-compatible STT endpoint, or start a local whisper server on port 8081 (whisper.cpp) or port 8000 (OpenAI-compatible). The Android app also has built-in speech recognition.',
         'stt_not_configured',
       );
     }
@@ -329,17 +339,21 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
     const form = new FormData();
     form.append('file', new Blob([new Uint8Array(audio)], { type: mime }), filename);
     let endpoint: string;
-    if (cfg.sttMode === 'openai') {
-      endpoint = `${cfg.sttUrl}/v1/audio/transcriptions`;
-      form.append('model', cfg.sttModel);
+    if (stt.mode === 'openai') {
+      endpoint = `${stt.url}/v1/audio/transcriptions`;
+      form.append('model', stt.model);
       form.append('response_format', 'json');
     } else {
-      endpoint = /\/inference$/.test(cfg.sttUrl) ? cfg.sttUrl : `${cfg.sttUrl}/inference`;
+      endpoint = /\/inference$/.test(stt.url) ? stt.url : `${stt.url}/inference`;
       form.append('response_format', 'json');
       form.append('temperature', '0.0');
+      // whisper.cpp's server defaults to English; let it auto-detect the spoken language.
+      form.append('language', 'auto');
     }
+    const headers: Record<string, string> = {};
+    if (stt.apiKey) headers.authorization = `Bearer ${stt.apiKey}`;
     try {
-      const upstream = await fetch(endpoint, { method: 'POST', body: form, signal: AbortSignal.timeout(60000) });
+      const upstream = await fetch(endpoint, { method: 'POST', body: form, headers, signal: AbortSignal.timeout(60000) });
       const raw = await upstream.text();
       if (!upstream.ok) throw new Error(`STT server HTTP ${upstream.status}: ${raw.slice(0, 200)}`);
       let text = '';
@@ -350,10 +364,63 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
         text = raw;
       }
       text = text.replace(/\s+/g, ' ').trim();
-      sendJson(res, 200, { text, mode: cfg.sttMode });
+      sendJson(res, 200, { text, mode: stt.mode });
     } catch (err) {
       throw new HttpError(502, `Speech-to-text failed: ${err instanceof Error ? err.message : String(err)}`, 'stt_failed');
     }
+  }
+
+  async function handleTts(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req, 64_000);
+    const input = clampSpeechText(body.text ?? body.input);
+    if (!input) throw new HttpError(400, 'Field "text" is required', 'bad_request');
+    const tts = await resolveTts(cfg);
+    if (!tts || !tts.configured) {
+      throw new HttpError(
+        501,
+        'Natural text-to-speech is not running on this NIKO server. Start Kokoro TTS (or the bundled voice bridge) on the server, or leave it off to use the device system voice.',
+        'tts_not_configured',
+      );
+    }
+    const voice =
+      asString(body.voice, 80).trim() ||
+      (cfg.ttsVoice ? '' : pickAutoVoice(tts, input)) ||
+      tts.defaultVoice ||
+      tts.voices[0] ||
+      '';
+    const formatRaw = typeof body.format === 'string' ? body.format.toLowerCase() : 'mp3';
+    const format = /^(mp3|wav|opus|aac|flac)$/.test(formatRaw) ? formatRaw : 'mp3';
+    const payload = {
+      model: tts.model || 'kokoro',
+      input,
+      voice,
+      response_format: format,
+      speed: clampSpeed(body.speed),
+    };
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${tts.url}/v1/audio/speech`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch (err) {
+      throw new HttpError(502, `Text-to-speech service is unreachable: ${err instanceof Error ? err.message : String(err)}`, 'tts_failed');
+    }
+    if (!upstream.ok) {
+      const detail = (await upstream.text().catch(() => '')).slice(0, 200);
+      throw new HttpError(502, `Text-to-speech failed (HTTP ${upstream.status})${detail ? `: ${detail}` : ''}`, 'tts_failed');
+    }
+    const audio = Buffer.from(await upstream.arrayBuffer());
+    if (!audio.length) throw new HttpError(502, 'Text-to-speech returned no audio', 'tts_failed');
+    setCors(res);
+    res.writeHead(200, {
+      'content-type': upstream.headers.get('content-type') || (format === 'wav' ? 'audio/wav' : 'audio/mpeg'),
+      'content-length': String(audio.length),
+      'cache-control': 'no-store',
+    });
+    res.end(audio);
   }
 
   async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -371,9 +438,9 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
       if (path === '/' && method === 'GET') {
         sendJson(res, 200, {
           name: 'NIKO',
-          fullName: 'Nero Integrated Knowledge Observer',
+          fullName: 'Personal AI Companion',
           version: cfg.version,
-          endpoints: ['/api/health', '/api/chat', '/api/history', '/api/memory', '/api/transcribe'],
+          endpoints: ['/api/health', '/api/chat', '/api/history', '/api/memory', '/api/transcribe', '/api/tts'],
         });
         return;
       }
@@ -471,6 +538,10 @@ export function createNiko(cfg: Config, options: { log?: (line: string) => void 
       }
       if (path === '/api/transcribe' && method === 'POST') {
         await handleTranscribe(req, res);
+        return;
+      }
+      if (path === '/api/tts' && method === 'POST') {
+        await handleTts(req, res);
         return;
       }
       sendJson(res, 404, { error: 'Not found', code: 'not_found' });

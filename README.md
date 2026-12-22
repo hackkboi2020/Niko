@@ -1,29 +1,29 @@
-# NIKO — Nero Integrated Knowledge Observer
+# NIKO — your personal AI companion
 
-A local-first AI companion inspired by **NIKO** from the Turkish series *Taşacak Bu Deniz*.
-It runs on your own hardware with a local LLM, remembers what matters across sessions, searches the web when asked, and looks like the glowing green bubble from the show.
+A local-first AI companion. It runs on your own hardware with a local LLM, remembers what matters across sessions, searches the web when asked, talks with a natural voice, listens when you speak, and lives on screen as a glowing green bubble.
 
 <p align="center">
   <img src="docs/screenshot-bubble.png" width="260" alt="NIKO idle bubble" />
   <img src="docs/screenshot-chat.png" width="260" alt="NIKO chat panel" />
   <img src="docs/screenshot-memory.png" width="260" alt="NIKO memory tab" />
+  <img src="docs/screenshot-settings.png" width="260" alt="NIKO settings" />
 </p>
 
 ## What's in this repo
 
 | App | Path | Stack | What it does |
 | --- | --- | --- | --- |
-| **AI server** | `apps/server` | Node 24 + TypeScript, zero runtime dependencies, built-in SQLite (FTS5) | Talks to Ollama / llama.cpp / LM Studio / any OpenAI-compatible server, keeps memory, compacts context, gives NIKO internet, serves 4 devices at once |
-| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Seamless frameless window — just the floating NIKO bubble on a solid-black background (customizable color, opacity, corner radius, ambient glow), no other on-screen UI; double-click the bubble for the Chat / Memory / Settings panel; deep male voice in/out |
+| **AI server** | `apps/server` | Node 24 + TypeScript, zero runtime dependencies, built-in SQLite (FTS5) | Talks to Ollama / llama.cpp / LM Studio / any OpenAI-compatible server, keeps memory, compacts context, gives NIKO internet, proxies natural TTS and speech-to-text, serves 4 devices at once |
+| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Seamless frameless window — just the floating NIKO bubble on a solid-black background (customizable color, opacity, corner radius, ambient glow), no other on-screen UI; double-click the bubble for the Chat / Memory / Settings panel; listens with the mic, speaks sentence by sentence while answering, and the bubble pulses with the voice |
 | **Mobile app** | `apps/mobile` | Kotlin + Jetpack Compose (Android 8+) | Same seamless NIKO bubble and double-tap bottom sheet, native speech recognition + text-to-speech, UDP server discovery |
 
 All three are built automatically on GitHub Actions — every push produces the server bundle, the Windows `.exe` and the Android `.apk`; every `v*` tag publishes them to a GitHub Release.
 
 ## Meet NIKO
 
-In the series, NIKO is the AI that Eleni Miryano builds as a friend and a living medical database, voiced by Barış Başar — loyal, warm, a little protective, and always there. This project keeps that spirit: a companion that stays by your side, remembers your story, and steps in when you need help.
+NIKO is a warm, friendly, calm companion who knows a lot and is always there when needed. Ask "who are you?" and it simply says: *"Hi, I'm NIKO, your personal AI companion."* There is no fictional backstory or gimmick — just a straightforward helper that stays by your side, remembers your story, and steps in when you need help.
 
-The series doesn't document NIKO's UI or its mood colors, so the glowing organic bubble, the navy void and the color-per-mood idea are our creative interpretation:
+Replies are plain text (no emojis or markdown clutter, because they are read aloud) and short by default unless you ask for depth. The bubble's color follows the mood of the conversation:
 
 | State / mood | Bubble color | When |
 | --- | --- | --- |
@@ -35,6 +35,8 @@ The series doesn't document NIKO's UI or its mood colors, so the glowing organic
 | Concerned | orange | anger, frustration |
 | Error | coral | something went wrong |
 | Offline / Listening / Thinking | slate / aqua / cyan-violet | connection and activity states |
+
+While NIKO speaks, the bubble reacts to the actual audio level — so it visibly pulses and grows with the voice.
 
 ## How it works
 
@@ -50,6 +52,8 @@ The series doesn't document NIKO's UI or its mood colors, so the glowing organic
                         │  • agent + tools     │  web_search · fetch_url (SSRF-safe)
                         │  • memory + FTS5     │  facts · summaries · excerpts
                         │  • context optimizer │  hierarchical compaction
+                        │  • /api/tts          │  → :8880 neural voices (Kokoro / edge)
+                        │  • /api/transcribe   │  → :8081 whisper.cpp or :8000 OpenAI STT
                         └──────────┬───────────┘
                                    │ /api/chat
                      ┌─────────────▼──────────────┐
@@ -102,13 +106,21 @@ Set a **profile** per person or group (default `owner`). Devices with the same p
 powershell -ExecutionPolicy Bypass -File apps\server\scripts\install.ps1
 ```
 
-It installs Node 22+ if missing, installs Ollama, sets recommended environment defaults, pulls `qwen3.5:4b` (or `-Model qwen3.5:2b`), and writes `Start-NIKO-Server.cmd` next to `niko-server.mjs`. Run that file whenever you want NIKO up.
+It installs Node 22+ if missing, installs Ollama, sets recommended environment defaults, pulls `qwen3.5:4b` (or `-Model qwen3.5:2b`), sets up the voice services, and writes `Start-NIKO-Server.cmd` next to `niko-server.mjs`. Run that file whenever you want NIKO up — it also starts the voice services when they are installed.
+
+The voice setup (also available alone as `setup-voice.ps1`):
+
+- **Voice output** — a private Python environment with `edge-tts` (natural neural voices, ~15 MB) on `http://127.0.0.1:8880`. Needs internet while speaking.
+- **Voice input** — `whisper.cpp` server with a multilingual Whisper model on `http://127.0.0.1:8081`. Runs fully offline after the download. The default `base-q5_1` model is ~60 MB; for noticeably better accuracy use `-WhisperModel small-q5_1` (~190 MB).
+- Skip it with `-SkipVoice`, or re-run `powershell -ExecutionPolicy Bypass -File setup-voice.ps1` at any time.
 
 **Linux / macOS**:
 
 ```bash
 bash apps/server/scripts/install.sh            # add --model qwen3.5:2b for small devices
 ```
+
+Voice services on Linux/macOS are the same two local HTTP services (see [Voice options](#voice-options)); the server auto-detects them on ports 8880 (TTS) and 8081 / 8000 (STT).
 
 **Docker**:
 
@@ -127,19 +139,19 @@ node dist/niko-server.mjs --help                 # all flags
 ```
 
 Useful flags: `--port 8787 --host 0.0.0.0 --provider auto --model qwen3.5:4b --context 8192 --token secret --no-discovery`.
-Key env vars: `NIKO_TOKEN` (require auth), `NIKO_DATA_DIR`, `NIKO_CONTEXT_TOKENS`, `OLLAMA_URL`, `NIKO_LLM_URL`, `NIKO_STT_URL`, `TAVILY_API_KEY`, `BRAVE_API_KEY`, `NIKO_MAX_SESSIONS`.
+Key env vars: `NIKO_TOKEN` (require auth), `NIKO_DATA_DIR`, `NIKO_CONTEXT_TOKENS`, `OLLAMA_URL`, `NIKO_LLM_URL`, `NIKO_TTS_URL`, `NIKO_TTS_MODEL`, `NIKO_TTS_VOICE`, `NIKO_STT_URL`, `NIKO_STT_MODE`, `NIKO_STT_MODEL`, `NIKO_STT_API_KEY`, `TAVILY_API_KEY`, `BRAVE_API_KEY`, `NIKO_MAX_SESSIONS`.
 
-Health check: `http://127.0.0.1:8787/api/health`.
+Health check: `http://127.0.0.1:8787/api/health` — also reports which voice services were detected.
 
 **Old phone** (Termux + llama.cpp): see `apps/server/scripts/termux-setup.sh` and [docs/HARDWARE.md](docs/HARDWARE.md).
 
 ### 2. Desktop app
 
-- Download `NIKO-Desktop-0.2.0-portable.exe` from **Releases** (or the CI artifact) and run it — no install needed.
+- Download `NIKO-Desktop-0.3.0-portable.exe` from **Releases** (or the CI artifact) and run it — no install needed.
 - Or from source: `cd apps/desktop && npm install && npm start`.
 - Browser preview of the renderer only: `npm run preview` → http://127.0.0.1:5173.
 
-On first launch it looks for `http://127.0.0.1:8787`. For a server on another machine: double-click the bubble → **Settings** → type the URL (or press **Discover**) → **Test**. Install the same server URL, token and profile on every device.
+On first launch it looks for `http://127.0.0.1:8787`. For a server on another machine: double-click the bubble → **Settings** → type the URL (or press **Find**) → **Test**. Install the same server URL, token and profile on every device.
 
 ### 3. Android app
 
@@ -154,35 +166,54 @@ The main screen shows **only the bubble** — no title bar, no hints, no caption
 - **Tap the bubble** to talk (speech → chat → spoken reply); replies are spoken aloud, and you can open the panel's Chat tab to read the conversation.
 - **Double-click the bubble (desktop) / double-tap the bubble (Android)** to open the panel: Chat, Memory, Settings. ✕ / Back / Esc closes it.
 - While listening, thinking or speaking, tap the bubble again to stop / hush.
+- **Settings (desktop):** grouped into cards — Connection (server address, Find, Test, access token, memory profile), Voice (speak replies aloud, voice engine status, voice choice, speech rate; voice depth for system voices), Background (solid/translucent, color, opacity, glow), Visualizer (motion, color mode), Window (always on top, corner radius), About.
 - **Memory tab:** see what NIKO knows, search, teach it something, forget facts, delete summaries.
-- **Settings:** server URL + Discover + Test, token, profile, TTS on/off, voice / speech rate / voice depth, and Appearance: background color (hex or presets), translucent mode + opacity, ambient glow, visualizer motion strength, visualizer color (automatic mood-following or fixed color with presets), window corner radius.
-- **v0.2.0:** seamless bubble-only main screen, deep series-style voice, solid-black default background with appearance controls, calmer visualizer, optional translucent mode, fixed installers for Node 22+.
+- **Streaming speech:** the desktop app starts speaking the first finished sentence while NIKO is still writing, and queues the next sentences as they complete. The bubble follows the audio level while talking. Emojis, markdown and code blocks are stripped from speech.
+- **Translucent mode** keeps the bubble centered and stable — switching backgrounds does not move the UI.
+- **Desktop** speaks sentence by sentence while NIKO is still writing (natural voice if a TTS service is running, otherwise the system voice); the bubble follows the actual audio level while talking.
+- **v0.3.0:** persona simplified to plain NIKO, natural neural voice support (Kokoro and edge-tts bridge, auto-detected), streaming sentence-by-sentence TTS on desktop and Android with an audio-reactive bubble on desktop, emoji-free speech, desktop voice input records 16 kHz WAV with noise suppression, auto gain, voice-activity detection and whisper.cpp guidance, redesigned readable Settings, translucent layout fix, and all fictional/show references removed from the apps and docs.
 
 ## API summary
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/health` | Public status: provider, model, LLM readiness, concurrency, context, internet, STT |
+| GET | `/api/health` | Public status: provider, model, LLM readiness, concurrency, context, internet, STT/TTS detection |
 | POST | `/api/chat` | `{message, profile?, deviceId?, deviceName?, platform?}` → SSE: `meta`, `queued`, `start`, `token`, `tool_start`, `tool_end`, `done`, `error` |
 | GET | `/api/history?profile=&limit=&before=` | Recent messages |
 | GET | `/api/memory?profile=&q=&limit=` | Stats + facts + summaries |
 | POST | `/api/memory` | `{text, kind?, importance?, profile?}` add a memory |
 | DELETE | `/api/memory/facts/:id?profile=` | Forget a fact |
 | DELETE | `/api/memory/summaries/:id?profile=` | Delete a summary |
-| POST | `/api/transcribe` | Raw audio → text (needs `NIKO_STT_URL`; whisper.cpp or OpenAI-compatible) |
+| POST | `/api/tts` | `{text, voice?, speed?, format?}` → audio bytes from the configured TTS service (Kokoro or edge-tts bridge) |
+| POST | `/api/transcribe` | Raw audio → text via whisper.cpp (`:8081`) or an OpenAI-compatible STT server (`:8000` / `NIKO_STT_URL`) |
 | UDP | port 8788 | Discovery: send `NIKO_DISCOVER_V1`, receive JSON with `httpPort` |
 
 When `NIKO_TOKEN` is set, every `/api/*` route except `/api/health` requires `x-niko-token` or `Authorization: Bearer`.
 
 ## Voice options
 
-- **Android:** built-in `SpeechRecognizer` + `TextToSpeech` (no extra server setup).
-- **Desktop:** speaks replies with the system voices (Web Speech). Voice input needs a server STT endpoint: set `NIKO_STT_URL` to a whisper.cpp server (`http://127.0.0.1:8081`) or an OpenAI-compatible `/v1/audio/transcriptions` endpoint and `NIKO_STT_MODE=whispercpp|openai`. Without it, type in the Chat tab.
-- **Series-style deep voice (both apps):** the default voice is tuned deep and calm like NIKO in *Taşacak Bu Deniz* — automatic voice selection prefers a male voice in the reply's language, pitch defaults to 0.55, speech rate to 0.92×. Use the **Voice depth** slider in Settings to make it deeper or brighter, or pick a specific voice from the list on desktop.
+### Voice output (natural voice)
+
+The server automatically looks for an OpenAI-style TTS service on `http://127.0.0.1:8880` (override with `NIKO_TTS_URL`, disable with `NIKO_TTS_URL=off`). Two supported options:
+
+1. **Bundled edge-tts bridge** (`scripts/voice-bridge.py`, installed by `setup-voice.ps1`) — tiny (~15 MB Python env), no model download, natural neural voices. Includes English male/female, Turkish (`tr-TR-AhmetNeural`, `tr-TR-EmelNeural`) and Arabic (`ar-SA-HamedNeural`, `ar-EG-ShakirNeural`, `ar-SA-ZariyahNeural`) voices. In Automatic mode the server picks the matching voice when the reply is Arabic or Turkish. Needs internet while speaking.
+2. **Kokoro-FastAPI** (self-hosted, offline, ~80 MB ONNX model, English voices like `am_michael`, `am_onyx`) — run it on port 8880; the server detects Kokoro voices automatically.
+
+Settings: pick a specific voice or leave **Automatic**; `NIKO_TTS_VOICE` sets a server-side default, `NIKO_TTS_MODEL` overrides the model name sent upstream. If no TTS service is running, the desktop app falls back to the system voices (Web Speech), and the Voice card in Settings shows which engine is active.
+
+Honest note: no open TTS can clone a specific actor's voice — voice cloning requires a custom trained model and a reference recording you have rights to. Kokoro and edge-tts give natural, human-sounding male and female voices instead.
+
+### Voice input (speech-to-text)
+
+- **Desktop** records from the microphone with echo cancellation, noise suppression and auto gain into a 16 kHz mono WAV (so every STT backend can read it), trims silence automatically (tap the bubble to start/stop talking), and sends the clip to the server's `/api/transcribe`.
+- The server auto-detects **whisper.cpp server** on `http://127.0.0.1:8081` (installed by `setup-voice.ps1`) or an **OpenAI-compatible** STT server on `http://127.0.0.1:8000` (faster-whisper-server, speaches, etc.). Manual override: `NIKO_STT_URL`, `NIKO_STT_MODE=whispercpp|openai`, `NIKO_STT_MODEL`, `NIKO_STT_API_KEY`. Disable with `NIKO_STT_URL=off`.
+- For better accuracy use a larger Whisper model (`-WhisperModel small-q5_1` or `medium-q5_1`), speak close to the mic, and keep background noise down. The Android app uses the phone's built-in speech recognition and works without server STT.
 
 ## Hardware
 
 See [docs/HARDWARE.md](docs/HARDWARE.md) for model choices, RAM/GPU sizing, an old-phone route, and mini-PC suggestions available in Egypt.
+
+Disk note: the Whisper `base-q5_1` model is ~60 MB and `small-q5_1` is ~190 MB; the edge-tts environment is ~15 MB; Kokoro ONNX is ~80 MB.
 
 ## Security notes
 
@@ -194,15 +225,15 @@ See [docs/HARDWARE.md](docs/HARDWARE.md) for model choices, RAM/GPU sizing, an o
 
 **Tested automatically on every CI run**
 
-- Server: TypeScript typecheck, 21 tests (memory extraction/dedupe/retrieval, compaction preserving raw messages, hierarchical summaries, SSRF blocking on direct + redirect, HTML→text, DuckDuckGo parsing with Wikipedia fallback, streaming chat SSE, profiles, 4-session queue, token auth, history, STT 501, CORS), esbuild single-file bundle.
+- Server: TypeScript typecheck, 10 tests (memory extraction/dedupe/retrieval, compaction preserving raw messages, hierarchical summaries, SSRF blocking on direct + redirect, HTML→text, DuckDuckGo parsing with Wikipedia fallback, streaming chat SSE, profiles, 4-session queue, token auth, history, STT/TTS 501, TTS proxy + automatic language voice selection, CORS), esbuild single-file bundle.
 - Desktop: `node --check` on Electron sources, `electron-builder` portable exe build on Windows.
 - Android: `./gradlew :app:assembleDebug` on Ubuntu (JDK 17, Gradle 8.9).
 
 **Verified locally during development**
 
-- Server test suite green (21 pass, live web search test gated by `NIKO_LIVE_TESTS=1` verified against real DuckDuckGo earlier).
-- Desktop renderer exercised in headless Chrome against the mock server: bubble-only main screen (zero visible text outside the panel), double-click opens the panel, streaming chat, memory add/list, settings status, Esc to close, background color/translucency/hex, visualizer color auto vs fixed, motion strength slider, corner radius — screenshots in `docs/`.
-- Desktop Electron window + Android app have **not** been run on a real device/desktop here (no display session / Android SDK in the build sandbox); they are compiled by CI. Real LLM latency depends on your hardware and model.
+- Server test suite green (10 pass, live web search gated by `NIKO_LIVE_TESTS=1`).
+- Desktop renderer exercised in headless Chrome against a mock server with a mock TTS upstream: bubble-only main screen (zero visible text outside the panel), double-click opens the panel, redesigned Settings cards with detected voice engine, streaming TTS starts while the reply is still generating (first sentence spoken at ~0.7 s), the bubble's size/amplitude follows the audio level, emojis are stripped from spoken text, translucent mode keeps the bubble centered (same geometry), memory add/list, Esc to close, no console errors — screenshots in `docs/`.
+- Desktop Electron window and Android app have **not** been run on a real device/desktop here (no display session / Android SDK in the build sandbox); they are compiled by CI. Real microphone accuracy and neural voice audio depend on your hardware, language and internet; they were not auditioned by ear in this environment.
 
 ## License
 

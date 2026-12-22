@@ -23,6 +23,7 @@
     profile: 'owner',
     autoSpeak: true,
     voiceURI: '',
+    ttsVoice: '',
     rate: 0.92,
     pitch: 0.55,
     alwaysOnTop: true,
@@ -91,6 +92,21 @@
     webSpeech: null,
     ttsUtter: null,
     ttsGuard: null,
+    ttsQueue: [],
+    ttsGen: 0,
+    ttsPumping: false,
+    ttsActive: false,
+    ttsSysFinish: null,
+    ttsAbort: null,
+    ttsAudio: null,
+    ttsAudioUrl: '',
+    ttsAudioCtx: null,
+    ttsAnalyser: null,
+    ttsSource: null,
+    ttsRaf: 0,
+    ttsPulseTimer: null,
+    ttsFailAt: 0,
+    voiceLevel: 0,
     toastTimer: null,
     memoryQuery: '',
     memory: null,
@@ -106,6 +122,7 @@
       'panel', 'panelClose', 'messages', 'chips', 'toolStrip', 'composer', 'chatInput', 'sendBtn',
       'memStats', 'memSearchForm', 'memSearch', 'memAddForm', 'memAddInput', 'factCount', 'summaryCount', 'factsList', 'summariesList', 'memRefresh',
       'setServerUrl', 'btnDiscover', 'btnTest', 'settingsStatus', 'setToken', 'setProfile', 'setAutoSpeak', 'setVoice', 'setRate', 'rateValue', 'setPitch', 'pitchValue',
+      'voiceEngine', 'voiceHint', 'pitchBlock',
       'setAlwaysOnTop', 'setBgColor', 'setBgHex', 'bgSwatches', 'setTranslucent', 'setBgOpacity', 'bgOpacityValue',
       'setGlow', 'glowValue', 'setVizStrength', 'vizStrengthValue', 'setVizMode', 'setVizColor', 'vizSwatches',
       'setRadius', 'radiusValue', 'aboutMeta', 'btnQuit', 'toast',
@@ -314,7 +331,10 @@
       if (st === 'offline') return 0.1;
       if (st === 'listening') return 0.62;
       if (st === 'thinking') return 0.42;
-      if (st === 'speaking') return 0.44;
+      if (st === 'speaking') {
+        const voice = Math.max(0, Math.min(1, S.voiceLevel || 0));
+        return 0.3 + voice * 0.62;
+      }
       return 0.24;
     }
 
@@ -324,7 +344,7 @@
       this.vis = vis;
       this.pulseAmt *= Math.exp(-dt * 3.4);
       const targetAmp = this.targetAmp() + this.pulseAmt * (0.1 + vis * 0.42);
-      this.amp += (targetAmp - this.amp) * (1 - Math.exp(-dt * 5.5));
+      this.amp += (targetAmp - this.amp) * (1 - Math.exp(-dt * 11));
       const targetShrink = S.panelOpen ? 1 : 0;
       this.shrink += (targetShrink - this.shrink) * (1 - Math.exp(-dt * 8.5));
 
@@ -378,14 +398,15 @@
       const e = smoothstep(this.shrink);
       const vis = this.vis ?? 0.35;
       const glow = 0.55 + vis * 0.5;
-      const closedCy = h * 0.455;
-      const openCy = Math.max(118, Math.min(148, h * 0.17));
+      const closedCy = h * 0.5;
+      const openCy = Math.max(92, Math.min(116, h * 0.13));
       const cx = w / 2;
       const cy = closedCy + (openCy - closedCy) * e;
       const closedR = Math.min(w * 0.27, h * 0.175, 150);
-      const openR = 44;
+      const openR = 40;
+      const voiceScale = visualState() === 'speaking' ? 1 + Math.max(0, Math.min(1, S.voiceLevel || 0)) * 0.16 : 1;
       const breathe = 1 + (0.024 * Math.sin(t * 1.05) + 0.012 * Math.sin(t * 0.55 + 1.2)) * (0.4 + vis * 0.9);
-      const r = (closedR + (openR - closedR) * e) * breathe;
+      const r = (closedR + (openR - closedR) * e) * breathe * voiceScale;
       this.geo = { cx, cy, r };
       this.updateHit(cx, cy, r, e);
 
@@ -619,6 +640,7 @@
       // keep idle; visualState() turns the bubble offline automatically
     }
     updateVisualState();
+    if (els.voiceEngine) updateVoiceEngineUI();
     if (updateSettings) renderSettingsStatus();
   }
 
@@ -649,6 +671,7 @@
       `${h.concurrency.max} simultaneous sessions`,
       `internet ${h.internet?.enabled ? 'on' : 'off'}`,
       `voice input ${h.stt?.configured ? 'on' : 'off'}`,
+      `voice output ${h.tts?.configured ? h.tts.engine : 'system'}`,
     ];
     box.classList.add(h.llm.ready ? 'ok' : 'err');
     box.textContent = parts.join(' · ');
@@ -679,6 +702,7 @@
 
   function switchTab(name) {
     S.tab = name;
+    els.app.dataset.tab = name;
     document.querySelectorAll('.tab-btn').forEach((b) => {
       const active = b.dataset.tab === name;
       b.classList.toggle('active', active);
@@ -736,7 +760,9 @@
       .replace(/```[\s\S]*?```/g, ' code block. ')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
       .replace(/https?:\/\/\S+/g, ' link ')
-      .replace(/[*_`#>|]/g, ' ')
+      .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}]/gu, ' ')
+      .replace(/(^|\s)[:;=]-?[)(DPOp](?=\s|$)/g, '$1 ')
+      .replace(/[*_`#>|~^]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 1400);
@@ -956,6 +982,7 @@
         const text = String(ev.data.text || '');
         if (!text) break;
         msg.content += text;
+        if (S.settings.autoSpeak && !stream.ttsOff) feedSpeechStream(stream, text);
         if (visualState() !== 'offline' && S.activity === 'thinking') setActivity('speaking');
         bubblePulse(0.1);
         renderMessage(el, msg, true);
@@ -990,12 +1017,17 @@
         if (Array.isArray(ev.data.sources) && ev.data.sources.length) msg.sources = ev.data.sources;
         msg.meta = ev.data;
         msg.done = true;
+        if (S.settings.autoSpeak && !stream.ttsOff) flushSpeechStream(stream);
+        stream.ttsDone = true;
         showToolStrip(null);
         renderMessage(el, msg, false);
         scrollChat();
         break;
       }
       case 'error': {
+        stream.ttsOff = true;
+        stream.ttsBuf = '';
+        stopSpeaking();
         msg.error = ev.data.message || 'NIKO could not answer.';
         S.lastError = msg.error;
         if (String(ev.data.code || '').includes('unauthorized')) {
@@ -1046,7 +1078,7 @@
     appendMessage({ role: 'user', content: text });
     const aMsg = { role: 'assistant', content: '', sources: [], done: false, meta: null, error: null };
     const el = appendMessage(aMsg);
-    const stream = { controller: new AbortController(), msg: aMsg, el, aborted: false };
+    const stream = { controller: new AbortController(), msg: aMsg, el, aborted: false, ttsBuf: '', ttsDone: false, ttsOff: false };
     S.streaming = stream;
     setSendButton(true);
     showToolStrip(null);
@@ -1125,24 +1157,19 @@
       showToolStrip(null);
       S.activeTools.clear();
       const wasAborted = stream.aborted;
+      if (wasAborted || aMsg.error) {
+        stream.ttsOff = true;
+        stream.ttsBuf = '';
+        if (aMsg.error) stopSpeaking();
+      } else if (S.settings.autoSpeak && !stream.ttsOff && !stream.ttsDone) {
+        flushSpeechStream(stream);
+      }
       S.streaming = null;
       setSendButton(false);
       updateChips();
       renderMessage(el, aMsg, false);
       scrollChat();
-      updateVisualState();
-
-      if (!aMsg.error && !wasAborted && aMsg.content) {
-        let spoke = false;
-        if (S.settings.autoSpeak) spoke = speak(aMsg.content);
-        if (spoke) {
-          // speak() keeps the bubble in the speaking state until TTS finishes
-        } else {
-          setActivity('idle');
-        }
-      } else {
-        setActivity('idle');
-      }
+      syncActivity();
       if (S.panelOpen && S.tab === 'memory') loadMemory(S.memoryQuery);
     }
   }
@@ -1155,9 +1182,8 @@
       stopListening();
       return;
     }
-    if (S.ttsUtter) {
+    if (isSpeaking()) {
       stopSpeaking();
-      setActivity('idle');
       return;
     }
     if (S.streaming) {
@@ -1171,7 +1197,7 @@
       refreshHealth({ updateSettings: true });
       return;
     }
-    if (S.serverOk && S.health?.stt?.configured && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
+    if (S.serverOk && S.health?.stt?.configured && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext)) {
       startRecording();
       return;
     }
@@ -1181,115 +1207,164 @@
       return;
     }
     if (isDesktop) {
-      showToast('Voice input needs a speech-to-text server. Set NIKO_STT_URL on the server (see README) — or type in the chat panel.', 4800);
+      showToast('Voice input needs a speech-to-text server. Start whisper.cpp on the server (port 8081) — see README "Voice input" — or type in the chat panel.', 5200);
     } else {
       showToast('Voice input is not available in this browser — opening chat so you can type.');
     }
     openPanel('chat');
   }
 
+  function encodeWavPcm16(chunks, sampleRate, targetRate = 16000) {
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    const merged = new Float32Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    let data = merged;
+    let rate = sampleRate || targetRate;
+    if (rate !== targetRate && merged.length > 1) {
+      const ratio = rate / targetRate;
+      const outLen = Math.max(1, Math.floor(merged.length / ratio));
+      data = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const x = i * ratio;
+        const i0 = Math.floor(x);
+        const i1 = Math.min(merged.length - 1, i0 + 1);
+        const t = x - i0;
+        data[i] = merged[i0] * (1 - t) + merged[i1] * t;
+      }
+      rate = targetRate;
+    }
+    const view = new DataView(new ArrayBuffer(44 + data.length * 2));
+    const writeStr = (o, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + data.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, data.length * 2, true);
+    for (let i = 0; i < data.length; i++) {
+      const s = Math.max(-1, Math.min(1, data[i]));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([view.buffer], { type: 'audio/wav' });
+  }
+
   async function startRecording() {
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
     } catch {
       showToast('Microphone permission was denied or no microphone was found.');
       setActivity('idle');
       return;
     }
-    let rec;
-    let mime = '';
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let ctx;
     try {
-      mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(m)) || '';
-      rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      ctx = new AudioCtx({ sampleRate: 16000 });
     } catch {
+      try {
+        ctx = new AudioCtx();
+      } catch {
+        ctx = null;
+      }
+    }
+    if (!ctx) {
       stream.getTracks().forEach((t) => t.stop());
       showToast('Recording is not supported on this device.');
       setActivity('idle');
       return;
     }
+    // Capture raw PCM into a 16 kHz mono WAV so every STT backend (whisper.cpp, OpenAI) can read it.
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    source.connect(processor);
+    processor.connect(sink);
+    sink.connect(ctx.destination);
     const state = {
-      rec,
       stream,
+      ctx,
+      source,
+      processor,
+      sink,
       chunks: [],
-      mime: rec.mimeType || mime || 'audio/webm',
+      rate: ctx.sampleRate || 16000,
       stopped: false,
       cancelled: false,
       autoTimer: null,
       maxTimer: null,
-      audioCtx: null,
-      raf: 0,
       spokeAt: 0,
       lastLoud: 0,
     };
     S.recording = state;
-    rec.ondataavailable = (e) => {
-      if (e.data && e.data.size) state.chunks.push(e.data);
+    processor.onaudioprocess = (e) => {
+      if (state.stopped) return;
+      const input = e.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(input.length);
+      copy.set(input);
+      state.chunks.push(copy);
+      let sum = 0;
+      for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+      const rms = Math.sqrt(sum / copy.length);
+      const now = performance.now();
+      if (rms > 0.012) {
+        if (!state.spokeAt) state.spokeAt = now;
+        state.lastLoud = now;
+      }
+      // Wait a little longer after quiet speech so word endings are not cut off.
+      if (state.spokeAt && state.lastLoud && now - state.lastLoud > 1150 && now - state.spokeAt > 350) {
+        stopRecording(state);
+      }
     };
-    rec.onstop = () => {
-      cleanupRecording(state);
-      if (state.cancelled) {
-        setActivity('idle');
-        return;
-      }
-      const blob = new Blob(state.chunks, { type: state.mime });
-      if (blob.size < 1200) {
-        showToast("I didn't catch that — tap the bubble and try again.");
-        setActivity('idle');
-        return;
-      }
-      transcribeAndSend(blob, state.mime);
-    };
-    rec.start(200);
-    setActivity('listening');
-
-    // Gentle voice-activity detection: auto-stop shortly after speech ends.
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 1024;
-        source.connect(analyser);
-        state.audioCtx = ctx;
-        const buf = new Float32Array(analyser.fftSize);
-        const tick = () => {
-          if (state.stopped) return;
-          analyser.getFloatTimeDomainData(buf);
-          let sum = 0;
-          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-          const rms = Math.sqrt(sum / buf.length);
-          const now = performance.now();
-          if (rms > 0.016) {
-            if (!state.spokeAt) state.spokeAt = now;
-            state.lastLoud = now;
-          }
-          if (state.spokeAt && state.lastLoud && now - state.lastLoud > 950 && now - state.spokeAt > 450) {
-            stopRecording(state);
-            return;
-          }
-          state.raf = requestAnimationFrame(tick);
-        };
-        state.raf = requestAnimationFrame(tick);
-      }
-    } catch {
-      /* VAD is optional */
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
     }
-    state.maxTimer = setTimeout(() => stopRecording(state), 20000);
+    setActivity('listening');
+    state.maxTimer = setTimeout(() => stopRecording(state), 30000);
   }
 
   function cleanupRecording(state) {
-    cancelAnimationFrame(state.raf);
     clearTimeout(state.maxTimer);
     clearTimeout(state.autoTimer);
+    try {
+      if (state.processor) {
+        state.processor.onaudioprocess = null;
+        state.processor.disconnect();
+      }
+      if (state.source) state.source.disconnect();
+      if (state.sink) state.sink.disconnect();
+    } catch {
+      /* ignore */
+    }
     try {
       state.stream.getTracks().forEach((t) => t.stop());
     } catch {
       /* ignore */
     }
     try {
-      if (state.audioCtx && state.audioCtx.state !== 'closed') state.audioCtx.close();
+      if (state.ctx && state.ctx.state !== 'closed') state.ctx.close();
     } catch {
       /* ignore */
     }
@@ -1299,18 +1374,24 @@
   function stopRecording(state) {
     if (!state || state.stopped) return;
     state.stopped = true;
-    cancelAnimationFrame(state.raf);
     clearTimeout(state.maxTimer);
-    try {
-      if (state.rec.state !== 'inactive') {
-        state.rec.stop();
-      } else {
-        cleanupRecording(state);
-      }
-    } catch {
-      cleanupRecording(state);
+    const chunks = state.chunks;
+    state.chunks = [];
+    const rate = state.rate || 16000;
+    cleanupRecording(state);
+    if (state.cancelled) {
       setActivity('idle');
+      return;
     }
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    if (total / rate < 0.35) {
+      showToast("I didn't catch that — tap the bubble and try again.");
+      setActivity('idle');
+      return;
+    }
+    const blob = encodeWavPcm16(chunks, rate, 16000);
+    transcribeAndSend(blob, 'audio/wav');
   }
 
   function stopListening() {
@@ -1343,7 +1424,11 @@
       } catch {
         data = {};
       }
-      if (!res.ok) throw new Error(data.error || `Transcription failed (HTTP ${res.status})`);
+      if (!res.ok) {
+        const err = new Error(data.error || `Transcription failed (HTTP ${res.status})`);
+        err.code = data.code || '';
+        throw err;
+      }
       const text = String(data.text || '').trim();
       if (!text) {
         showToast("I didn't catch any words — try again.");
@@ -1354,7 +1439,13 @@
       sendMessage(text, { fromVoice: true });
     } catch (err) {
       setActivity('idle');
-      showToast(err?.message ? String(err.message) : 'Transcription failed.', 4600);
+      if (err?.code === 'stt_not_configured') {
+        showToast('Voice input is not running yet: start whisper.cpp on the server (port 8081) — see README. Opening chat.', 5200);
+        if (!S.panelOpen) openPanel('chat');
+        refreshHealth();
+      } else {
+        showToast(err?.message ? String(err.message) : 'Transcription failed.', 4600);
+      }
     }
   }
 
@@ -1414,8 +1505,89 @@
   }
 
   /* ============================================================
-     Text-to-speech
+     Text-to-speech (natural server voice + system fallback)
      ============================================================ */
+  const KOKORO_VOICE_LABELS = {
+    am_michael: 'Michael — warm, calm male (recommended)',
+    am_onyx: 'Onyx — deep male',
+    am_fenrir: 'Fenrir — strong male',
+    am_puck: 'Puck — bright male',
+    am_adam: 'Adam — clear male',
+    am_echo: 'Echo — steady male',
+    am_eric: 'Eric — friendly male',
+    am_liam: 'Liam — young male',
+    am_santa: 'Santa — warm older male',
+    bm_george: 'George — British male',
+    bm_lewis: 'Lewis — British deep male',
+    bm_daniel: 'Daniel — British male',
+    bm_fable: 'Fable — British storyteller',
+  };
+  const EDGE_VOICE_LABELS = {
+    'en-US-AndrewNeural': 'Andrew — natural male (recommended)',
+    'en-US-BrianNeural': 'Brian — casual male',
+    'en-US-ChristopherNeural': 'Christopher — deep male',
+    'en-US-EricNeural': 'Eric — calm male',
+    'en-US-GuyNeural': 'Guy — expressive male',
+    'en-US-RogerNeural': 'Roger — lively male',
+    'en-US-SteffanNeural': 'Steffan — smooth male',
+    'en-GB-RyanNeural': 'Ryan — British male',
+    'en-GB-ThomasNeural': 'Thomas — British calm male',
+    'en-US-AriaNeural': 'Aria — female',
+    'en-US-JennyNeural': 'Jenny — female',
+    'en-GB-SoniaNeural': 'Sonia — British female',
+    'tr-TR-AhmetNeural': 'Ahmet — Turkish male',
+    'tr-TR-EmelNeural': 'Emel — Turkish female',
+    'ar-SA-HamedNeural': 'Hamed — Arabic male',
+    'ar-EG-ShakirNeural': 'Shakir — Arabic (Egypt) male',
+    'ar-SA-ZariyahNeural': 'Zariyah — Arabic female',
+  };
+
+  function naturalTts() {
+    const t = S.health && S.health.tts;
+    return t && t.configured ? t : null;
+  }
+  function engineLabel(t) {
+    if (!t) return 'natural voice';
+    if (t.engine === 'kokoro') return 'Kokoro';
+    if (t.engine === 'edge') return 'Neural voices';
+    return t.engine || 'natural voice';
+  }
+  function friendlyVoiceName(id) {
+    if (!id) return '';
+    if (KOKORO_VOICE_LABELS[id]) return KOKORO_VOICE_LABELS[id];
+    if (EDGE_VOICE_LABELS[id]) return EDGE_VOICE_LABELS[id];
+    const m = /^([a-z]{2})-([A-Z]{2})-(.+?)Neural$/.exec(id);
+    if (m) return `${m[3]} (${m[1]}-${m[2]})`;
+    return id;
+  }
+  function clampRate(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0.6, Math.min(1.6, n)) : 0.92;
+  }
+
+  function updateVoiceEngineUI() {
+    const box = els.voiceEngine;
+    if (!box) return;
+    const t = naturalTts();
+    box.classList.remove('natural', 'system');
+    if (t) {
+      box.classList.add('natural');
+      box.textContent = `Natural voice active — ${engineLabel(t)}. NIKO speaks sentence by sentence while writing, and the bubble follows the audio.`;
+      if (els.pitchBlock) els.pitchBlock.style.display = 'none';
+      if (els.voiceHint) els.voiceHint.textContent = 'Pick a voice above — "warm male" or "deep male" suits NIKO best. Speed applies to the natural voice too.';
+    } else {
+      box.classList.add('system');
+      if (!S.serverOk) {
+        box.textContent = 'Not connected — natural voice availability appears once NIKO is online.';
+      } else {
+        box.textContent = 'Using the system voice. For a natural human voice, start the voice bridge or Kokoro on your server — see README "Voice".';
+      }
+      if (els.pitchBlock) els.pitchBlock.style.display = '';
+      if (els.voiceHint) els.voiceHint.textContent = 'Automatic mode prefers a deep male system voice in the reply\'s language; lower depth makes it deeper. Emojis are removed from speech automatically.';
+    }
+    populateVoiceSelect();
+  }
+
   function loadVoices() {
     try {
       S.voices = window.speechSynthesis ? window.speechSynthesis.getVoices() || [] : [];
@@ -1427,17 +1599,43 @@
   function populateVoiceSelect() {
     const sel = els.setVoice;
     if (!sel) return;
+    const t = naturalTts();
+    if (t) {
+      const voices = Array.isArray(t.voices) ? t.voices : [];
+      const current = S.settings.ttsVoice || '';
+      const sig = 'tts:' + (t.engine || '') + ':' + voices.join(',');
+      if (sel.dataset.sig !== sig) {
+        sel.dataset.sig = sig;
+        sel.innerHTML = '';
+        const auto = document.createElement('option');
+        auto.value = '';
+        auto.textContent = `Automatic (${friendlyVoiceName(t.defaultVoice) || engineLabel(t)})`;
+        sel.appendChild(auto);
+        for (const id of voices) {
+          const o = document.createElement('option');
+          o.value = id;
+          o.textContent = friendlyVoiceName(id);
+          sel.appendChild(o);
+        }
+      }
+      sel.value = voices.includes(current) ? current : '';
+      return;
+    }
     const current = S.settings.voiceURI || '';
-    sel.innerHTML = '';
-    const auto = document.createElement('option');
-    auto.value = '';
-    auto.textContent = S.voices.length ? 'Automatic (NIKO deep male voice)' : 'No system voices detected';
-    sel.appendChild(auto);
-    for (const v of S.voices) {
-      const o = document.createElement('option');
-      o.value = v.voiceURI;
-      o.textContent = `${v.name} (${v.lang})`;
-      sel.appendChild(o);
+    const sig = 'sys:' + S.voices.map((v) => v.voiceURI).join(',');
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = '';
+      const auto = document.createElement('option');
+      auto.value = '';
+      auto.textContent = S.voices.length ? 'Automatic (best male system voice)' : 'No system voices detected';
+      sel.appendChild(auto);
+      for (const v of S.voices) {
+        const o = document.createElement('option');
+        o.value = v.voiceURI;
+        o.textContent = `${v.name} (${v.lang})`;
+        sel.appendChild(o);
+      }
     }
     sel.value = S.voices.some((v) => v.voiceURI === current) ? current : '';
   }
@@ -1471,50 +1669,384 @@
     }
     return best;
   }
-  function speak(text) {
-    if (!('speechSynthesis' in window)) return false;
-    const clean = stripForSpeech(text);
-    if (!clean) return false;
-    try {
-      stopSpeaking();
-      const u = new SpeechSynthesisUtterance(clean);
-      const v = pickVoice(text);
-      if (v) {
-        u.voice = v;
-        u.lang = v.lang;
-      } else {
-        u.lang = looksTurkish(text) ? 'tr-TR' : 'en-US';
+  function isSpeaking() {
+    return Boolean(S.ttsActive || S.ttsAudio || S.ttsUtter || S.ttsQueue.length);
+  }
+
+  function syncActivity() {
+    if (S.activity === 'listening') return;
+    if (!S.serverOk || S.needsToken) {
+      updateVisualState();
+      return;
+    }
+    if (isSpeaking()) {
+      if (S.activity !== 'speaking') setActivity('speaking');
+    } else if (S.streaming) {
+      if (S.activity !== 'thinking') setActivity('thinking');
+    } else if (S.activity !== 'idle') {
+      setActivity('idle');
+    } else {
+      updateVisualState();
+    }
+  }
+
+  /* ---------- streaming sentence queue ---------- */
+  function feedSpeechStream(stream, text) {
+    if (!stream || stream.ttsOff) return;
+    let chunk = String(text || '');
+    if (stream.inThink) {
+      const end = chunk.search(/<\/think>/i);
+      if (end < 0) return;
+      chunk = chunk.slice(end + 8);
+      stream.inThink = false;
+    }
+    chunk = chunk.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const open = chunk.search(/<think>/i);
+    if (open >= 0) {
+      stream.inThink = true;
+      chunk = chunk.slice(0, open);
+    }
+    if (!chunk) return;
+    stream.ttsBuf = (stream.ttsBuf || '') + chunk;
+    drainSpeechBuffer(stream, false);
+  }
+  function flushSpeechStream(stream) {
+    if (!stream || stream.ttsOff) return;
+    if (stream.inThink) {
+      stream.ttsBuf = '';
+      stream.inThink = false;
+      return;
+    }
+    drainSpeechBuffer(stream, true);
+  }
+  function drainSpeechBuffer(stream, flushAll) {
+    let buf = stream.ttsBuf || '';
+    for (;;) {
+      if (flushAll) {
+        if (buf.trim()) enqueueSpeech(buf);
+        buf = '';
+        break;
       }
-      u.rate = Number.isFinite(Number(S.settings.rate)) ? Math.max(0.5, Math.min(1.8, Number(S.settings.rate))) : 0.92;
-      u.pitch = Number.isFinite(Number(S.settings.pitch)) ? Math.max(0.3, Math.min(2, Number(S.settings.pitch))) : 0.55;
-      u.volume = 1;
-      S.ttsUtter = u;
-      u.onstart = () => {
-        if (S.ttsUtter === u) {
-          setActivity('speaking');
+      if (buf.trim().length < 2) break;
+      let cut = -1;
+      const m = /[.!?…]+["')\]]*\s+/.exec(buf);
+      if (m) {
+        cut = m.index + m[0].length;
+      } else {
+        const nl = buf.indexOf('\n');
+        if (nl >= 0 && nl <= 220 && buf.slice(0, nl).trim().length >= 12) cut = nl + 1;
+        if (cut < 0 && buf.length > 180) {
+          const sp = buf.lastIndexOf(' ', 160);
+          cut = sp > 60 ? sp : 160;
         }
+      }
+      if (cut <= 0) break;
+      const raw = buf.slice(0, cut);
+      buf = buf.slice(cut);
+      enqueueSpeech(raw);
+    }
+    stream.ttsBuf = buf;
+  }
+  function enqueueSpeech(raw) {
+    const text = stripForSpeech(raw);
+    if (!text) return;
+    S.ttsQueue.push(text);
+    S.ttsActive = true;
+    syncActivity();
+    pumpSpeechQueue();
+  }
+
+  async function pumpSpeechQueue() {
+    if (S.ttsPumping) return;
+    S.ttsPumping = true;
+    const runGen = S.ttsGen;
+    try {
+      while (S.ttsQueue.length && S.ttsGen === runGen) {
+        const text = S.ttsQueue.shift();
+        if (!text) continue;
+        let done = false;
+        if (naturalTts() && Date.now() - (S.ttsFailAt || 0) > 12000) {
+          const ok = await speakNatural(text, runGen);
+          if (runGen !== S.ttsGen) return;
+          if (ok) done = true;
+          else S.ttsFailAt = Date.now();
+        }
+        if (!done) {
+          await speakSystem(text, runGen);
+          if (runGen !== S.ttsGen) return;
+        }
+      }
+    } finally {
+      S.ttsPumping = false;
+      if (S.ttsQueue.length) {
+        pumpSpeechQueue();
+      } else if (S.ttsGen === runGen) {
+        S.ttsActive = false;
+        stopVoiceMeter();
+        S.voiceLevel = 0;
+        syncActivity();
+      }
+    }
+  }
+
+  /* ---------- natural voice (server /api/tts) ---------- */
+  async function speakNatural(text, gen) {
+    const t = naturalTts();
+    if (!t) return false;
+    const ctrl = new AbortController();
+    S.ttsAbort = ctrl;
+    const voices = Array.isArray(t.voices) ? t.voices : [];
+    const chosen = S.settings.ttsVoice && voices.includes(S.settings.ttsVoice) ? S.settings.ttsVoice : '';
+    try {
+      const res = await fetch(S.settings.serverUrl + '/api/tts', {
+        method: 'POST',
+        headers: authHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ text, voice: chosen, speed: clampRate(S.settings.rate) }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      if (!blob.size) return false;
+      if (gen !== S.ttsGen) return true;
+      return await playAudioBlob(blob, gen);
+    } catch {
+      // Cancellation counts as handled; real failures fall back to the system voice.
+      return gen !== S.ttsGen;
+    } finally {
+      if (S.ttsAbort === ctrl) S.ttsAbort = null;
+    }
+  }
+
+  function playAudioBlob(blob, gen) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio();
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (S.ttsAudio === audio) S.ttsAudio = null;
+        if (S.ttsAudioUrl === url) S.ttsAudioUrl = '';
+        try {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.onplaying = null;
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } catch {
+          /* ignore */
+        }
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          /* ignore */
+        }
+        stopVoiceMeter();
+        resolve(Boolean(ok));
       };
+      audio.__nikoFinish = () => finish(true);
+      audio.src = url;
+      audio.preload = 'auto';
+      S.ttsAudio = audio;
+      S.ttsAudioUrl = url;
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+      audio.onplaying = () => {
+        if (gen === S.ttsGen) setActivity('speaking');
+      };
+      if (gen !== S.ttsGen) {
+        finish(true);
+        return;
+      }
+      startVoiceMeter(audio, gen);
+      audio.play().catch(() => finish(false));
+    });
+  }
+
+  /* ---------- bubble audio meter ---------- */
+  function startVoiceMeter(audio, gen) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) {
+      startSyntheticPulse(gen);
+      return;
+    }
+    try {
+      if (!S.ttsAudioCtx || S.ttsAudioCtx.state === 'closed') S.ttsAudioCtx = new Ctx();
+      const ctx = S.ttsAudioCtx;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const src = ctx.createMediaElementSource(audio);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.6;
+      src.connect(analyser);
+      analyser.connect(ctx.destination);
+      stopMeterNodes();
+      S.ttsSource = src;
+      S.ttsAnalyser = analyser;
+      const buf = new Uint8Array(analyser.fftSize);
+      let smooth = 0;
+      let sawSound = false;
+      let silentFrames = 0;
+      const tick = () => {
+        if (S.ttsAnalyser !== analyser || gen !== S.ttsGen) {
+          S.ttsRaf = 0;
+          return;
+        }
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const v = (buf[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        if (rms > 0.015) sawSound = true;
+        if (!sawSound) {
+          silentFrames++;
+          if (silentFrames > 50) {
+            // No signal from the analyser (e.g. blocked audio context): animate synthetically.
+            S.ttsRaf = 0;
+            S.ttsAnalyser = null;
+            startSyntheticPulse(gen);
+            return;
+          }
+        }
+        const level = Math.min(1, Math.pow(rms * 3.2, 0.7) * 1.45);
+        smooth += (level - smooth) * 0.4;
+        S.voiceLevel = smooth;
+        S.ttsRaf = requestAnimationFrame(tick);
+      };
+      S.ttsRaf = requestAnimationFrame(tick);
+    } catch {
+      startSyntheticPulse(gen);
+    }
+  }
+
+  function stopSyntheticPulse() {
+    if (S.ttsPulseTimer) {
+      clearInterval(S.ttsPulseTimer);
+      S.ttsPulseTimer = null;
+    }
+  }
+  function startSyntheticPulse(gen) {
+    stopSyntheticPulse();
+    let step = 0;
+    S.ttsPulseTimer = setInterval(() => {
+      if (gen !== S.ttsGen) {
+        stopSyntheticPulse();
+        return;
+      }
+      step++;
+      const level = 0.3 + 0.32 * Math.abs(Math.sin(step * 1.37)) + Math.random() * 0.16;
+      S.voiceLevel = Math.min(1, level);
+      bubblePulse(0.06 + Math.random() * 0.1);
+    }, 130);
+  }
+  function stopMeterNodes() {
+    if (S.ttsRaf) {
+      cancelAnimationFrame(S.ttsRaf);
+      S.ttsRaf = 0;
+    }
+    stopSyntheticPulse();
+    try {
+      if (S.ttsSource) S.ttsSource.disconnect();
+    } catch {
+      /* ignore */
+    }
+    S.ttsSource = null;
+    try {
+      if (S.ttsAnalyser) S.ttsAnalyser.disconnect();
+    } catch {
+      /* ignore */
+    }
+    S.ttsAnalyser = null;
+    S.voiceLevel = 0;
+  }
+  function stopVoiceMeter() {
+    stopMeterNodes();
+  }
+
+  /* ---------- system voice (Web Speech fallback) ---------- */
+  function speakSystem(text, gen) {
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window)) {
+        resolve(false);
+        return;
+      }
+      let u;
+      try {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        u = new SpeechSynthesisUtterance(text);
+        const v = pickVoice(text);
+        if (v) {
+          u.voice = v;
+          u.lang = v.lang;
+        } else {
+          u.lang = looksTurkish(text) ? 'tr-TR' : 'en-US';
+        }
+        u.rate = Math.max(0.5, Math.min(1.8, Number(S.settings.rate) || 0.92));
+        u.pitch = Math.max(0.3, Math.min(2, Number(S.settings.pitch) || 0.55));
+        u.volume = 1;
+      } catch {
+        resolve(false);
+        return;
+      }
+      let settled = false;
       const finish = () => {
-        if (S.ttsUtter !== u) return;
-        S.ttsUtter = null;
+        if (settled) return;
+        settled = true;
         clearTimeout(S.ttsGuard);
-        if (!S.streaming) setActivity('idle');
+        S.ttsGuard = null;
+        if (S.ttsSysFinish === finish) S.ttsSysFinish = null;
+        if (S.ttsUtter === u) S.ttsUtter = null;
+        stopVoiceMeter();
+        resolve(true);
+      };
+      S.ttsUtter = u;
+      S.ttsSysFinish = finish;
+      u.onstart = () => {
+        if (gen === S.ttsGen) {
+          setActivity('speaking');
+          startSyntheticPulse(gen);
+        }
       };
       u.onend = finish;
       u.onerror = finish;
-      window.speechSynthesis.speak(u);
+      try {
+        window.speechSynthesis.speak(u);
+      } catch {
+        finish();
+        return;
+      }
       clearTimeout(S.ttsGuard);
-      S.ttsGuard = setTimeout(() => {
-        if (S.ttsUtter === u) finish();
-      }, Math.max(6000, clean.length * 95 + 5000));
-      return true;
-    } catch {
-      S.ttsUtter = null;
-      return false;
-    }
+      S.ttsGuard = setTimeout(
+        () => {
+          if (S.ttsUtter === u) finish();
+        },
+        Math.max(6000, text.length * 95 + 5000),
+      );
+    });
   }
+
   function stopSpeaking() {
+    S.ttsGen++;
+    S.ttsQueue.length = 0;
+    S.ttsActive = false;
+    if (S.streaming) {
+      S.streaming.ttsOff = true;
+      S.streaming.ttsBuf = '';
+    }
     clearTimeout(S.ttsGuard);
+    S.ttsGuard = null;
+    const finish = S.ttsSysFinish;
+    S.ttsSysFinish = null;
+    if (finish) {
+      try {
+        finish();
+      } catch {
+        /* ignore */
+      }
+    }
     const u = S.ttsUtter;
     S.ttsUtter = null;
     if (u) {
@@ -1530,6 +2062,28 @@
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     } catch {
       /* ignore */
+    }
+    if (S.ttsAbort) {
+      try {
+        S.ttsAbort.abort();
+      } catch {
+        /* ignore */
+      }
+      S.ttsAbort = null;
+    }
+    const audio = S.ttsAudio;
+    if (audio && typeof audio.__nikoFinish === 'function') {
+      try {
+        audio.__nikoFinish();
+      } catch {
+        /* ignore */
+      }
+    }
+    stopVoiceMeter();
+    S.voiceLevel = 0;
+    if (S.activity === 'speaking') {
+      if (S.streaming) setActivity('thinking');
+      else setActivity('idle');
     }
   }
 
@@ -1654,7 +2208,7 @@
     els.setVizMode.value = S.settings.vizMode === 'custom' ? 'custom' : 'auto';
     els.setVizColor.value = S.settings.vizColor;
     els.setRadius.value = String(S.settings.cornerRadius ?? 24);
-    populateVoiceSelect();
+    updateVoiceEngineUI();
     applyAppearance();
   }
 
@@ -1705,14 +2259,14 @@
   async function initDesktopInfo() {
     if (!isDesktop) {
       els.btnQuit.style.display = 'none';
-      els.aboutMeta.textContent = 'Web preview · v0.2.0';
+      els.aboutMeta.textContent = 'Web preview · v0.3.0';
       return;
     }
     try {
       const info = await desktop.info();
       els.aboutMeta.textContent = `Desktop v${info.version} · Electron ${info.electron}`;
     } catch {
-      els.aboutMeta.textContent = 'Desktop v0.2.0';
+      els.aboutMeta.textContent = 'Desktop v0.3.0';
     }
     if (S.settings.alwaysOnTop && desktop.setAlwaysOnTop) desktop.setAlwaysOnTop(true);
   }
@@ -1833,9 +2387,8 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (S.panelOpen) closePanel();
-        else if (S.ttsUtter) {
+        else if (isSpeaking()) {
           stopSpeaking();
-          setActivity('idle');
         } else if (S.activity === 'listening') stopListening();
       }
     });
@@ -1926,9 +2479,11 @@
       S.settings.autoSpeak = els.setAutoSpeak.checked;
       saveSettings();
       if (!S.settings.autoSpeak) stopSpeaking();
+      else if (S.streaming) S.streaming.ttsOff = false;
     });
     els.setVoice.addEventListener('change', () => {
-      S.settings.voiceURI = els.setVoice.value;
+      if (naturalTts()) S.settings.ttsVoice = els.setVoice.value;
+      else S.settings.voiceURI = els.setVoice.value;
       saveSettings();
     });
     els.setRate.addEventListener('input', () => {
@@ -2017,6 +2572,13 @@
       applyAppearance();
     });
     els.btnQuit.addEventListener('click', () => desktop?.close?.());
+
+    // Unlock Web Audio on the first gesture so the bubble meter can read TTS audio.
+    const unlockAudio = () => {
+      if (S.ttsAudioCtx && S.ttsAudioCtx.state === 'suspended') S.ttsAudioCtx.resume().catch(() => {});
+    };
+    window.addEventListener('pointerdown', unlockAudio);
+    window.addEventListener('keydown', unlockAudio);
 
     // Global quick actions
     window.addEventListener('beforeunload', () => {

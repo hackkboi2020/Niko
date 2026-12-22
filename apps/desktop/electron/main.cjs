@@ -180,6 +180,9 @@ function discoverServers() {
   });
 }
 
+// Voice replies and the audio-reactive bubble can start without a click right before them.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();

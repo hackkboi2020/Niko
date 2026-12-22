@@ -424,10 +424,10 @@ export class MockProvider implements Provider {
     const lower = t.toLowerCase();
     if (!t) return "I'm here, listening. What's on your mind?";
     if (/^(hi|hello|hey|merhaba|selam|günaydın|iyi akşamlar)\b/.test(lower)) {
-      return "Hello. I'm NIKO — Nero Integrated Knowledge Observer. I'm here with you, and I remember what matters to you. How can I help?";
+      return "Hi, I'm NIKO, your personal AI companion. I'm here for you, and I remember what matters to you. How can I help?";
     }
     if (/\b(who are you|what are you|sen kimsin|nesin|niko kim)\b/.test(lower)) {
-      return "I'm NIKO — Nero Integrated Knowledge Observer. I'm a local AI companion: part friend, part living knowledge database. I keep our history, search the web when you need fresh answers, and stay by your side. Think of me as your loyal companion with a very good memory.";
+      return "Hi, I'm NIKO, your personal AI companion. I'm a friendly assistant who lives on your own hardware: I keep our history, search the web when you need fresh answers, and I'm always here when you want to talk.";
     }
     if (/\b(what can you do|neler yapabilirsin|help|yardım)\b/.test(lower)) {
       return "I can talk with you by voice or text, remember details across sessions, search the internet and read pages for you, and adjust how I feel through my color. Tap me once to talk and double-tap me for chat, memory, and settings.";
