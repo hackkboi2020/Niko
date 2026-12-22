@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -15,6 +18,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,10 +30,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 data class UiMessage(
     val id: String,
@@ -86,6 +93,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     var queuedText by mutableStateOf("")
     var listening by mutableStateOf(false)
     var partialSpeech by mutableStateOf("")
+    var voiceLevel by mutableFloatStateOf(0f)
 
     /* ---------- chat ---------- */
     val messages = mutableStateListOf<UiMessage>()
@@ -110,6 +118,26 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     private var recognizer: SpeechRecognizer? = null
     private var toastJob: Job? = null
     private var captionJob: Job? = null
+
+    private data class SpeechSeg(val text: String, var bytes: ByteArray? = null)
+    private val speechQueue = ArrayDeque<SpeechSeg>()
+    private var speechGen = 0
+    private var speechWorker: Job? = null
+    private var prefetchJob: Job? = null
+    private var prefetchTarget: SpeechSeg? = null
+    private var activePlayer: MediaPlayer? = null
+    private var activeViz: Visualizer? = null
+    private var activeFinish: ((Boolean) -> Unit)? = null
+    private var activeClipToken = 0
+    private var fallbackPulseJob: Job? = null
+
+    val ttsConfigured: Boolean get() = health?.ttsConfigured == true
+    val ttsEngineLabel: String
+        get() = when (health?.ttsEngine) {
+            "edge" -> "Neural voices"
+            "kokoro" -> "Kokoro"
+            else -> health?.ttsEngine?.ifBlank { "natural voice" } ?: "natural voice"
+        }
 
     val visualState: String
         get() = when {
@@ -798,6 +826,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     private fun onSpeechFinished() {
         if (speechPending > 0) speechPending--
         if (speechPending > 0) return
+        if (activePlayer != null) return
         if (activity == "speaking") activity = "idle"
         if (captionJob == null || !captionJob!!.isActive) scheduleCaptionClear(1600)
     }
@@ -821,8 +850,8 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
             .take(1400)
     }
 
-    private val maleVoiceHint = Regex("\\bmale\\b|\\bman\\b|tolga|ahmet|mehmet|emre|kerem|burak", RegexOption.IGNORE_CASE)
-    private val femaleVoiceHint = Regex("female|\\bwoman\\b|emel|filiz", RegexOption.IGNORE_CASE)
+    private val maleVoiceHint = Regex("\\b(male|man|david|mark|fred|aaron|guy|george|ryan|christopher|eric|roger|steffan|andrew|brian|alex|daniel|james|thomas|oliver|arthur|liam|william|noah|ethan|tolga|ahmet|mehmet|emre|kerem|burak)\\b", RegexOption.IGNORE_CASE)
+    private val femaleVoiceHint = Regex("\\b(female|woman|zira|hazel|susan|samantha|karen|victoria|emel|filiz|aria|jenny|michelle|monica|paulina|amelie|joanna|salli|kimberly|ivy|kendra|moira|tessa|fiona|serena|allison|ava|sara|zoe|libby|sonia|natasha|clara|elsa|martha)\\b", RegexOption.IGNORE_CASE)
     private val qualityVoiceHint = Regex("natural|neural|premium|enhanced", RegexOption.IGNORE_CASE)
 
     private fun pickDeepVoice(engine: TextToSpeech, wanted: Locale): Voice? {
@@ -834,14 +863,15 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         val lang = wanted.language.lowercase()
         val matching = all.filter { v -> v.locale.language.lowercase() == lang }
         if (matching.isEmpty()) return null
-        var best: Voice? = null
-        var bestScore = 0
+        var best: Voice? = matching.firstOrNull()
+        var bestScore = Int.MIN_VALUE
         for (v in matching) {
             val name = v.name ?: ""
             var score = 0
             if (qualityVoiceHint.containsMatchIn(name)) score += 3
-            if (maleVoiceHint.containsMatchIn(name)) score += 6
-            if (femaleVoiceHint.containsMatchIn(name)) score -= 8
+            if (maleVoiceHint.containsMatchIn(name)) score += 10
+            if (femaleVoiceHint.containsMatchIn(name)) score -= 14
+            if (v.locale.country.isNotEmpty() && v.locale.country == wanted.country) score += 1
             if (score > bestScore) {
                 bestScore = score
                 best = v
@@ -889,15 +919,23 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun speakInternal(text: String, flush: Boolean = true) {
-        val engine = tts
-        if (engine == null || !ttsReady) {
-            if (activity == "speaking" && speechPending == 0) activity = "idle"
-            if (captions) scheduleCaptionClear(7000)
-            return
-        }
         val clean = stripForSpeech(text)
         if (clean.isBlank()) {
-            if (flush && speechPending == 0 && activity == "speaking") activity = "idle"
+            if (flush && speechPending == 0 && activity == "speaking" && activePlayer == null) activity = "idle"
+            return
+        }
+        if (ttsConfigured) {
+            enqueueServerSpeech(clean, flush)
+            return
+        }
+        speakSystem(clean, flush)
+    }
+
+    private fun speakSystem(clean: String, flush: Boolean) {
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            if (activity == "speaking" && speechPending == 0 && activePlayer == null) activity = "idle"
+            if (captions) scheduleCaptionClear(7000)
             return
         }
         try {
@@ -920,12 +958,262 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
                 speechSpokeAny = true
                 activity = "speaking"
             } else if (flush) {
-                if (speechPending == 0) activity = "idle"
+                if (speechPending == 0 && activePlayer == null) activity = "idle"
                 if (captions) scheduleCaptionClear(7000)
             }
         } catch (_: Exception) {
-            if (flush && speechPending == 0) activity = "idle"
+            if (flush && speechPending == 0 && activePlayer == null) activity = "idle"
         }
+    }
+
+    /* ---------- natural server voice (edge-tts / Kokoro, sentence by sentence) ---------- */
+    private fun enqueueServerSpeech(clean: String, flush: Boolean) {
+        if (flush) {
+            speechGen++
+            speechQueue.clear()
+            prefetchJob?.cancel()
+            prefetchJob = null
+            prefetchTarget = null
+            stopAudioNow()
+            speechQueue.addLast(SpeechSeg(clean))
+            speechSpokeAny = true
+            startWorker(speechGen)
+        } else {
+            speechQueue.addLast(SpeechSeg(clean))
+            startPrefetch()
+            if (speechWorker?.isActive != true) startWorker(speechGen)
+        }
+    }
+
+    private fun startWorker(gen: Int) {
+        speechWorker?.cancel()
+        speechWorker = viewModelScope.launch { runSpeechWorker(gen) }
+    }
+
+    private fun startPrefetch() {
+        if (prefetchJob?.isActive == true) return
+        val target = speechQueue.firstOrNull { it.bytes == null } ?: return
+        prefetchTarget = target
+        val gen = speechGen
+        prefetchJob = viewModelScope.launch {
+            val bytes = fetchTtsBytes(target.text)
+            if (gen == speechGen && bytes != null) target.bytes = bytes
+        }
+    }
+
+    private suspend fun fetchTtsBytes(text: String): ByteArray? {
+        val base = serverUrl
+        val tok = token
+        val prof = profile
+        val speed = speechRate
+        return withContext(Dispatchers.IO) { NikoApi.tts(base, tok, prof, text, speed) }
+    }
+
+    private suspend fun runSpeechWorker(gen: Int) {
+        while (speechGen == gen) {
+            val seg = speechQueue.firstOrNull() ?: break
+            var bytes = seg.bytes
+            if (bytes == null) {
+                val pj = prefetchJob
+                if (prefetchTarget === seg && pj != null) {
+                    pj.join()
+                    bytes = seg.bytes
+                }
+                if (bytes == null) {
+                    bytes = fetchTtsBytes(seg.text)
+                    seg.bytes = bytes
+                }
+            }
+            if (speechGen != gen) break
+            speechQueue.removeFirst()
+            if (bytes == null || bytes.isEmpty()) {
+                // Server voice unavailable for this sentence: fall back to the phone voice.
+                speakSystem(seg.text, flush = false)
+                continue
+            }
+            startPrefetch()
+            val ok = playClip(bytes, gen)
+            if (speechGen != gen) break
+            if (!ok) {
+                speakSystem(seg.text, flush = false)
+            } else {
+                activity = "speaking"
+            }
+        }
+        if (speechGen == gen) {
+            speechWorker = null
+            prefetchJob?.cancel()
+            prefetchJob = null
+            prefetchTarget = null
+            voiceLevel = 0f
+            if (activity == "speaking" && speechPending == 0 && activePlayer == null) activity = "idle"
+            if (captions) scheduleCaptionClear(1600)
+        }
+    }
+
+    private suspend fun playClip(bytes: ByteArray, gen: Int): Boolean {
+        val app = getApplication<Application>()
+        val file = File(app.cacheDir, "niko-tts-${System.nanoTime()}.mp3")
+        try {
+            file.writeBytes(bytes)
+        } catch (_: Exception) {
+            return false
+        }
+        return suspendCancellableCoroutine { cont ->
+            val myToken = activeClipToken + 1
+            activeClipToken = myToken
+            var finished = false
+            fun finish(ok: Boolean) {
+                if (finished) return
+                finished = true
+                if (activeClipToken == myToken) {
+                    activeFinish = null
+                    releaseAudio()
+                }
+                try {
+                    file.delete()
+                } catch (_: Exception) {
+                }
+                if (cont.isActive) cont.resume(ok)
+            }
+            cont.invokeOnCancellation {
+                if (!finished) {
+                    finished = true
+                    main.post {
+                        if (activeClipToken == myToken) {
+                            activeFinish = null
+                            releaseAudio()
+                        }
+                        try {
+                            file.delete()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+            var mp: MediaPlayer? = null
+            try {
+                mp = MediaPlayer()
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                mp.setDataSource(file.absolutePath)
+                mp.setOnCompletionListener { finish(true) }
+                mp.setOnErrorListener { _, _, _ ->
+                    finish(false)
+                    true
+                }
+                mp.prepare()
+                if (gen != speechGen) {
+                    mp.release()
+                    file.delete()
+                    if (cont.isActive) cont.resume(false)
+                    return@suspendCancellableCoroutine
+                }
+                activePlayer = mp
+                activeFinish = finish
+                startVisualizer(mp, gen)
+                activity = "speaking"
+                mp.start()
+            } catch (_: Exception) {
+                try {
+                    mp?.release()
+                } catch (_: Exception) {
+                }
+                if (activeClipToken == myToken) {
+                    activeFinish = null
+                    releaseAudio()
+                }
+                try {
+                    file.delete()
+                } catch (_: Exception) {
+                }
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+    }
+
+    private fun startVisualizer(mp: MediaPlayer, gen: Int) {
+        try {
+            val viz = Visualizer(mp.audioSessionId)
+            val size = Visualizer.getCaptureSizeRange()[0]
+            viz.captureSize = size
+            viz.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(visualizer: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+                    if (waveform == null || waveform.isEmpty()) return
+                    var sum = 0.0
+                    for (b in waveform) {
+                        val x = ((b.toInt() and 0xFF) - 128) / 128.0
+                        sum += x * x
+                    }
+                    val rms = kotlin.math.sqrt(sum / waveform.size)
+                    val lvl = Math.min(1.0, Math.pow(rms * 3.2, 0.7) * 1.45).toFloat()
+                    main.post {
+                        if (gen == speechGen && activity == "speaking") voiceLevel = lvl
+                    }
+                }
+
+                override fun onFftDataCapture(visualizer: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
+            }, Visualizer.getMaxCaptureRate() / 2, true, false)
+            viz.enabled = true
+            activeViz = viz
+            stopFallbackPulse()
+        } catch (_: Exception) {
+            // Visualizer unavailable or blocked: keep the bubble alive with a gentle synthetic pulse.
+            startFallbackPulse(gen)
+        }
+    }
+
+    private fun startFallbackPulse(gen: Int) {
+        stopFallbackPulse()
+        fallbackPulseJob = viewModelScope.launch {
+            var step = 0
+            while (isActive && gen == speechGen) {
+                step++
+                val lvl = 0.3 + 0.32 * Math.abs(kotlin.math.sin(step * 1.37)) + Math.random() * 0.12
+                voiceLevel = lvl.coerceAtMost(1.0).toFloat()
+                delay(110)
+            }
+        }
+    }
+
+    private fun stopFallbackPulse() {
+        fallbackPulseJob?.cancel()
+        fallbackPulseJob = null
+    }
+
+    private fun releaseAudio() {
+        stopFallbackPulse()
+        try {
+            activeViz?.enabled = false
+            activeViz?.release()
+        } catch (_: Exception) {
+        }
+        activeViz = null
+        try {
+            activePlayer?.setOnCompletionListener(null)
+            activePlayer?.setOnErrorListener(null)
+            activePlayer?.release()
+        } catch (_: Exception) {
+        }
+        activePlayer = null
+        voiceLevel = 0f
+    }
+
+    private fun stopAudioNow() {
+        activeClipToken++
+        val fin = activeFinish
+        activeFinish = null
+        if (fin != null) {
+            try {
+                fin(false)
+            } catch (_: Exception) {
+            }
+        }
+        releaseAudio()
     }
 
     fun stopSpeaking() {
@@ -934,11 +1222,20 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
         speechInThink = false
         speechPending = 0
         speechSpokeAny = false
+        speechGen++
+        speechQueue.clear()
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchTarget = null
+        stopAudioNow()
+        speechWorker?.cancel()
+        speechWorker = null
         try {
             tts?.stop()
         } catch (_: Exception) {
         }
         if (activity == "speaking") activity = "idle"
+        voiceLevel = 0f
         captionJob?.cancel()
         caption = ""
     }
@@ -953,6 +1250,11 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
+        speechGen++
+        speechQueue.clear()
+        prefetchJob?.cancel()
+        speechWorker?.cancel()
+        stopAudioNow()
         try {
             tts?.stop()
             tts?.shutdown()

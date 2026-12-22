@@ -74,8 +74,37 @@ jobs:
           path: apps/desktop/dist/*.exe
           if-no-files-found: error
 
+  server-gui:
+    name: Server GUI (Windows portable)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/server-gui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/server-gui/package-lock.json
+      - run: npm ci
+      - name: Syntax-check Electron sources
+        run: |
+          node --check electron/main.cjs
+          node --check electron/preload.cjs
+          node --check renderer/app.js
+      - name: Build portable exe
+        run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: niko-server-gui-windows
+          path: apps/server-gui/dist/*.exe
+          if-no-files-found: error
+
   android:
-    name: Android app (debug APK)
+    name: Android app (release APK)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -89,18 +118,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build debug APK
-        run: chmod +x gradlew && ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Ensure debug keystore for signing
+        run: |
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Build release APK (minified with R8)
+        run: chmod +x gradlew && ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Name release APK
+        run: mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/NIKO-Android-release.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: niko-android-debug
-          path: apps/mobile/app/build/outputs/apk/debug/*.apk
+          name: niko-android-release
+          path: apps/mobile/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [server, desktop, android]
+    needs: [server, desktop, server-gui, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -114,13 +151,15 @@ jobs:
           cd artifacts/niko-server-bundle && ls -la
           mkdir -p ../pkg/server && cp -r . ../pkg/server/
           cp ../../apps/server/package.json ../pkg/server/package.json || true
+          cp ../niko-server-gui-windows/*.exe ../pkg/server/
           cd ../pkg && zip -r ../../niko-server.zip server
       - name: Collect release files
         run: |
           mkdir -p release
           cp niko-server.zip release/
+          cp artifacts/niko-server-gui-windows/*.exe release/
           cp artifacts/niko-desktop-windows/*.exe release/
-          cp artifacts/niko-android-debug/*.apk release/
+          cp artifacts/niko-android-release/*.apk release/
           ls -la release
       - uses: softprops/action-gh-release@v2
         with:

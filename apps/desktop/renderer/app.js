@@ -106,7 +106,9 @@
     ttsRaf: 0,
     ttsPulseTimer: null,
     ttsFailAt: 0,
+    ttsProbeAt: 0,
     voiceLevel: 0,
+    voiceBands: new Float32Array(32),
     toastTimer: null,
     memoryQuery: '',
     memory: null,
@@ -278,6 +280,8 @@
       this.amp = 0.32;
       this.pulseAmt = 0;
       this.shrink = 0;
+      this.bands = new Float32Array(32).fill(0.35);
+      this.audioAmp = 0;
       this.geo = { cx: 100, cy: 100, r: 60 };
       this.colors = paletteToRgb(MOOD_PALETTES.calm);
       this.lastHit = '';
@@ -333,7 +337,7 @@
       if (st === 'thinking') return 0.42;
       if (st === 'speaking') {
         const voice = Math.max(0, Math.min(1, S.voiceLevel || 0));
-        return 0.3 + voice * 0.62;
+        return 0.28 + voice * 0.4;
       }
       return 0.24;
     }
@@ -347,6 +351,17 @@
       this.amp += (targetAmp - this.amp) * (1 - Math.exp(-dt * 11));
       const targetShrink = S.panelOpen ? 1 : 0;
       this.shrink += (targetShrink - this.shrink) * (1 - Math.exp(-dt * 8.5));
+
+      // React to the live audio spectrum: fast attack so lips/shape land on the syllable, slower decay.
+      const speaking = visualState() === 'speaking';
+      const src = S.voiceBands || [];
+      for (let i = 0; i < this.bands.length; i++) {
+        const tgt = speaking ? Math.max(0, Math.min(1, src[i] || 0)) : 0;
+        const cur = this.bands[i];
+        this.bands[i] = cur + (tgt - cur) * (1 - Math.exp(-dt * (tgt > cur ? 42 : 8.5)));
+      }
+      const levelTarget = speaking ? Math.max(0, Math.min(1, S.voiceLevel || 0)) : 0;
+      this.audioAmp += (levelTarget - this.audioAmp) * (1 - Math.exp(-dt * (levelTarget > this.audioAmp ? 36 : 9)));
 
       const target = this.targetRgb();
       const k = 1 - Math.exp(-dt * 3.6);
@@ -365,10 +380,23 @@
       this.draw();
     }
 
+    bandAt(th) {
+      const bands = this.bands;
+      const n = bands.length;
+      let f = (th / (Math.PI * 2)) % 1;
+      if (f < 0) f += 1;
+      const pos = f * n;
+      const i0 = Math.floor(pos) % n;
+      const i1 = (i0 + 1) % n;
+      return bands[i0] + (bands[i1] - bands[i0]) * (pos - Math.floor(pos));
+    }
+
     blobPath(cx, cy, R, time, amp, seed, points = 84) {
       const ctx = this.ctx;
       const vis = this.vis ?? 0.35;
       const w = (0.38 + amp * 1.1) * (0.1 + vis * 0.55);
+      const audio = this.audioAmp || 0;
+      const audioW = R * audio * (0.24 + vis * 0.3);
       ctx.beginPath();
       for (let i = 0; i <= points; i++) {
         const th = (i / points) * Math.PI * 2;
@@ -380,7 +408,8 @@
           0.018 * Math.sin(9 * th - time * 2.0 + seed * 1.4) +
           0.02 * Math.sin(4 * th + time * 1.05 + seed * 4.2) +
           0.012 * Math.sin(11 * th + time * 2.4 + seed * 5.1);
-        const r = R * (1 + w * wob);
+        const spec = audio > 0.001 ? (this.bandAt(th) - 0.22) * audioW : 0;
+        const r = R * (1 + w * wob) + spec * (seed ? 0.45 : 1);
         const x = cx + Math.cos(th) * r;
         const y = cy + Math.sin(th) * r;
         if (i === 0) ctx.moveTo(x, y);
@@ -404,7 +433,7 @@
       const cy = closedCy + (openCy - closedCy) * e;
       const closedR = Math.min(w * 0.27, h * 0.175, 150);
       const openR = 40;
-      const voiceScale = visualState() === 'speaking' ? 1 + Math.max(0, Math.min(1, S.voiceLevel || 0)) * 0.16 : 1;
+      const voiceScale = visualState() === 'speaking' ? 1 + Math.max(0, Math.min(1, S.voiceLevel || 0)) * 0.045 : 1;
       const breathe = 1 + (0.024 * Math.sin(t * 1.05) + 0.012 * Math.sin(t * 0.55 + 1.2)) * (0.4 + vis * 0.9);
       const r = (closedR + (openR - closedR) * e) * breathe * voiceScale;
       this.geo = { cx, cy, r };
@@ -510,6 +539,28 @@
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.restore();
+
+      // Voice spectrum: radial bars hugging the rim, driven sample-by-sample by the TTS audio.
+      if (visualState() === 'speaking' && this.audioAmp > 0.02) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.lineCap = 'round';
+        const bars = 56;
+        for (let i = 0; i < bars; i++) {
+          const th = (i / bars) * Math.PI * 2;
+          const v = this.bandAt(th);
+          if (v < 0.05) continue;
+          const inner = r * 1.12;
+          const len = r * (0.03 + v * 0.26) * (0.55 + this.audioAmp * 0.55);
+          ctx.strokeStyle = rgba(C.rim, Math.min(0.85, (0.1 + v * 0.62) * (0.5 + this.audioAmp * 0.5) * (0.65 + glow * 0.35)));
+          ctx.lineWidth = Math.max(1.2, r * (0.018 + v * 0.015));
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(th) * inner, cy + Math.sin(th) * inner);
+          ctx.lineTo(cx + Math.cos(th) * (inner + len), cy + Math.sin(th) * (inner + len));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       // Listening sonar rings
       if (visualState() === 'listening') {
@@ -1572,7 +1623,7 @@
     box.classList.remove('natural', 'system');
     if (t) {
       box.classList.add('natural');
-      box.textContent = `Natural voice active — ${engineLabel(t)}. NIKO speaks sentence by sentence while writing, and the bubble follows the audio.`;
+      box.textContent = `Natural voice active — ${engineLabel(t)}. NIKO speaks sentence by sentence while writing; the bubble's shape and spectrum ring follow the voice.`;
       if (els.pitchBlock) els.pitchBlock.style.display = 'none';
       if (els.voiceHint) els.voiceHint.textContent = 'Pick a voice above — "warm male" or "deep male" suits NIKO best. Speed applies to the natural voice too.';
     } else {
@@ -1642,10 +1693,11 @@
   function looksTurkish(text) {
     return /[ğşıİçöüĞŞÖÜÇ]/.test(text) || /\b(ve|bir|için|sen|ben|merhaba|evet|hayır|çok|nasıl|neden|şey|değil)\b/i.test(text);
   }
-  const MALE_VOICE_HINT = /\b(male|man|tolga|ahmet|mehmet|emre|burak|kerem|david|mark|guy|george|ryan|christopher|eric|roger|steffan|andrew|brian|alex|daniel|james|thomas|oliver|arthur|liam|william|noah|ethan)\b/i;
-  const FEMALE_VOICE_HINT = /\b(female|zira|hazel|susan|samantha|karen|victoria|emel|filiz|aria|jenny|michelle|monica|paulina|amelie|joanna|salli|kimberly|ivy|kendra|moira|tessa|fiona|serena|allison|ava|sara|zoe|libby|sonia|natasha|clara|elsa|martha)\b/i;
+  const MALE_VOICE_HINT = /\b(male|man|david|mark|fred|aaron|davis|tony|jason|matthew|sean|robert|frank|paul|ron|greg|steve|adam|justin|kevin|guy|george|ryan|alex|daniel|james|thomas|oliver|arthur|liam|william|noah|ethan|christopher|eric|roger|steffan|andrew|brian|tolga|ahmet|mehmet|emre|burak|kerem)\b/i;
+  const FEMALE_VOICE_HINT = /\b(female|woman|zira|hazel|susan|samantha|karen|victoria|emel|filiz|aria|jenny|michelle|monica|paulina|amelie|joanna|salli|kimberly|ivy|kendra|moira|tessa|fiona|serena|allison|ava|sara|zoe|libby|sonia|natasha|clara|elsa|martha|heera|swara|kalpana|ayesha|zeina|laila|sana|hoda|salma)\b/i;
   const QUALITY_VOICE_HINT = /natural|neural|online|premium|enhanced/i;
   function pickVoice(text) {
+    if (!S.voices.length) loadVoices();
     if (S.settings.voiceURI) {
       const chosen = S.voices.find((v) => v.voiceURI === S.settings.voiceURI);
       if (chosen) return chosen;
@@ -1659,9 +1711,12 @@
       const name = v.name || '';
       let score = 0;
       if (QUALITY_VOICE_HINT.test(name)) score += 3;
-      if (MALE_VOICE_HINT.test(name)) score += 6;
-      if (FEMALE_VOICE_HINT.test(name)) score -= 8;
+      if (MALE_VOICE_HINT.test(name)) score += 10;
+      if (FEMALE_VOICE_HINT.test(name)) score -= 14;
+      if (/microsoft/i.test(name)) score += 2;
+      if (/google/i.test(name)) score -= 2;
       if ((v.lang || '').toLowerCase() === (lang === 'tr' ? 'tr-tr' : 'en-us')) score += 1;
+      if (v.default && !MALE_VOICE_HINT.test(name)) score -= 3;
       if (score > bestScore) {
         bestScore = score;
         best = v;
@@ -1765,6 +1820,12 @@
         const text = S.ttsQueue.shift();
         if (!text) continue;
         let done = false;
+        if (!naturalTts() && S.serverOk && Date.now() - (S.ttsProbeAt || 0) > 6000) {
+          // Voice services may have been started after the app; re-check before falling back.
+          S.ttsProbeAt = Date.now();
+          await refreshHealth();
+          if (runGen !== S.ttsGen) return;
+        }
         if (naturalTts() && Date.now() - (S.ttsFailAt || 0) > 12000) {
           const ok = await speakNatural(text, runGen);
           if (runGen !== S.ttsGen) return;
@@ -1852,19 +1913,24 @@
       S.ttsAudioUrl = url;
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
+      let meterStarted = false;
       audio.onplaying = () => {
-        if (gen === S.ttsGen) setActivity('speaking');
+        if (gen !== S.ttsGen) return;
+        setActivity('speaking');
+        if (!meterStarted) {
+          meterStarted = true;
+          startVoiceMeter(audio, gen);
+        }
       };
       if (gen !== S.ttsGen) {
         finish(true);
         return;
       }
-      startVoiceMeter(audio, gen);
       audio.play().catch(() => finish(false));
     });
   }
 
-  /* ---------- bubble audio meter ---------- */
+  /* ---------- bubble audio meter (time-domain level + frequency spectrum) ---------- */
   function startVoiceMeter(audio, gen) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) {
@@ -1877,14 +1943,27 @@
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       const src = ctx.createMediaElementSource(audio);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.6;
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.3;
+      analyser.minDecibels = -85;
+      analyser.maxDecibels = -20;
       src.connect(analyser);
       analyser.connect(ctx.destination);
       stopMeterNodes();
       S.ttsSource = src;
       S.ttsAnalyser = analyser;
-      const buf = new Uint8Array(analyser.fftSize);
+      const timeBuf = new Uint8Array(analyser.fftSize);
+      const freqBuf = new Uint8Array(analyser.frequencyBinCount);
+      const bands = S.voiceBands;
+      const nBands = bands.length;
+      const maxBin = Math.min(freqBuf.length - 1, 120);
+      const ranges = [];
+      for (let b = 0; b < nBands; b++) {
+        const lo = Math.floor(Math.pow(b / nBands, 1.35) * maxBin) + 1;
+        const hi = Math.max(lo + 1, Math.floor(Math.pow((b + 1) / nBands, 1.35) * maxBin) + 1);
+        ranges.push([Math.min(lo, maxBin), Math.min(hi, maxBin + 1)]);
+      }
+      const raw = new Float32Array(nBands);
       let smooth = 0;
       let sawSound = false;
       let silentFrames = 0;
@@ -1893,17 +1972,17 @@
           S.ttsRaf = 0;
           return;
         }
-        analyser.getByteTimeDomainData(buf);
+        analyser.getByteTimeDomainData(timeBuf);
         let sum = 0;
-        for (let i = 0; i < buf.length; i++) {
-          const v = (buf[i] - 128) / 128;
+        for (let i = 0; i < timeBuf.length; i++) {
+          const v = (timeBuf[i] - 128) / 128;
           sum += v * v;
         }
-        const rms = Math.sqrt(sum / buf.length);
-        if (rms > 0.015) sawSound = true;
+        const rms = Math.sqrt(sum / timeBuf.length);
+        if (rms > 0.012) sawSound = true;
         if (!sawSound) {
           silentFrames++;
-          if (silentFrames > 50) {
+          if (silentFrames > 150) {
             // No signal from the analyser (e.g. blocked audio context): animate synthetically.
             S.ttsRaf = 0;
             S.ttsAnalyser = null;
@@ -1912,8 +1991,25 @@
           }
         }
         const level = Math.min(1, Math.pow(rms * 3.2, 0.7) * 1.45);
-        smooth += (level - smooth) * 0.4;
+        smooth += (level - smooth) * (level > smooth ? 0.6 : 0.22);
         S.voiceLevel = smooth;
+
+        analyser.getByteFrequencyData(freqBuf);
+        let peak = 0;
+        for (let b = 0; b < nBands; b++) {
+          const [lo, hi] = ranges[b];
+          let acc = 0;
+          for (let k = lo; k < hi; k++) acc += freqBuf[k];
+          const v = Math.max(0, acc / (hi - lo) / 255 - 0.04);
+          raw[b] = v;
+          if (v > peak) peak = v;
+        }
+        const gain = Math.min(1, 0.25 + smooth * 1.1);
+        const norm = peak > 0.03 ? 0.88 / peak : 0;
+        for (let b = 0; b < nBands; b++) {
+          const tgt = Math.min(1, raw[b] * norm * gain * 1.25);
+          bands[b] += (tgt - bands[b]) * (tgt > bands[b] ? 0.72 : 0.24);
+        }
         S.ttsRaf = requestAnimationFrame(tick);
       };
       S.ttsRaf = requestAnimationFrame(tick);
@@ -1931,16 +2027,21 @@
   function startSyntheticPulse(gen) {
     stopSyntheticPulse();
     let step = 0;
+    const bands = S.voiceBands;
     S.ttsPulseTimer = setInterval(() => {
       if (gen !== S.ttsGen) {
         stopSyntheticPulse();
         return;
       }
       step++;
-      const level = 0.3 + 0.32 * Math.abs(Math.sin(step * 1.37)) + Math.random() * 0.16;
+      const level = 0.32 + 0.3 * Math.abs(Math.sin(step * 1.37)) + Math.random() * 0.14;
       S.voiceLevel = Math.min(1, level);
-      bubblePulse(0.06 + Math.random() * 0.1);
-    }, 130);
+      for (let b = 0; b < bands.length; b++) {
+        const w = 0.42 + 0.42 * Math.sin(b * 0.55 + step * 0.9) * Math.sin(step * 0.37 + b * 0.21);
+        bands[b] = Math.max(0, Math.min(1, level * (0.28 + 0.72 * Math.abs(w))));
+      }
+      bubblePulse(0.05 + Math.random() * 0.08);
+    }, 110);
   }
   function stopMeterNodes() {
     if (S.ttsRaf) {
@@ -1961,6 +2062,7 @@
     }
     S.ttsAnalyser = null;
     S.voiceLevel = 0;
+    if (S.voiceBands) S.voiceBands.fill(0);
   }
   function stopVoiceMeter() {
     stopMeterNodes();
@@ -2259,14 +2361,14 @@
   async function initDesktopInfo() {
     if (!isDesktop) {
       els.btnQuit.style.display = 'none';
-      els.aboutMeta.textContent = 'Web preview · v0.3.0';
+      els.aboutMeta.textContent = 'Web preview · v0.4.0';
       return;
     }
     try {
       const info = await desktop.info();
       els.aboutMeta.textContent = `Desktop v${info.version} · Electron ${info.electron}`;
     } catch {
-      els.aboutMeta.textContent = 'Desktop v0.3.0';
+      els.aboutMeta.textContent = 'Desktop v0.4.0';
     }
     if (S.settings.alwaysOnTop && desktop.setAlwaysOnTop) desktop.setAlwaysOnTop(true);
   }

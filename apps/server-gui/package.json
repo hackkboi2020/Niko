@@ -1,0 +1,54 @@
+{
+  "name": "@niko/server-gui",
+  "version": "0.4.0",
+  "private": true,
+  "description": "NIKO Server — a friendly desktop app that starts and manages the NIKO server, natural voice and ears without any terminal windows.",
+  "main": "electron/main.cjs",
+  "author": "Niko",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.3.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.niko.servergui",
+    "productName": "NIKO Server",
+    "copyright": "NIKO — your personal AI companion",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "NIKO-Server-GUI-${version}-portable.${ext}"
+    },
+    "portable": {
+      "artifactName": "NIKO-Server-GUI-${version}-portable.${ext}",
+      "unpackDirName": "NikoServerGui"
+    },
+    "electronLanguages": ["en-US", "tr"],
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Utility",
+      "icon": "build/icon.png"
+    }
+  }
+}

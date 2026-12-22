@@ -14,10 +14,11 @@ A local-first AI companion. It runs on your own hardware with a local LLM, remem
 | App | Path | Stack | What it does |
 | --- | --- | --- | --- |
 | **AI server** | `apps/server` | Node 24 + TypeScript, zero runtime dependencies, built-in SQLite (FTS5) | Talks to Ollama / llama.cpp / LM Studio / any OpenAI-compatible server, keeps memory, compacts context, gives NIKO internet, proxies natural TTS and speech-to-text, serves 4 devices at once |
-| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Seamless frameless window — just the floating NIKO bubble on a solid-black background (customizable color, opacity, corner radius, ambient glow), no other on-screen UI; double-click the bubble for the Chat / Memory / Settings panel; listens with the mic, speaks sentence by sentence while answering, and the bubble pulses with the voice |
-| **Mobile app** | `apps/mobile` | Kotlin + Jetpack Compose (Android 8+) | Same seamless NIKO bubble and double-tap bottom sheet, native speech recognition + text-to-speech, UDP server discovery |
+| **Server GUI** | `apps/server-gui` | Electron 33 | Friendly one-click window for the server: start/stop/restart the server, natural voice and ears, watch live status and logs, copy the address for your phone, download models, choose the voice — no terminal windows |
+| **Desktop app** | `apps/desktop` | Electron 33 + vanilla JS canvas | Seamless frameless window — just the floating NIKO bubble on a solid-black background (customizable color, opacity, corner radius, ambient glow), no other on-screen UI; double-click the bubble for the Chat / Memory / Settings panel; listens with the mic, speaks sentence by sentence while answering, and the bubble's shape plus a live spectrum ring follow the actual audio |
+| **Mobile app** | `apps/mobile` | Kotlin + Jetpack Compose (Android 8+) | Same seamless NIKO bubble and double-tap bottom sheet, native speech recognition, the server's natural male voice streamed sentence by sentence (with real audio-reactive bubble motion), system voice fallback, UDP server discovery, tuned for low-end phones like the Galaxy A21s |
 
-All three are built automatically on GitHub Actions — every push produces the server bundle, the Windows `.exe` and the Android `.apk`; every `v*` tag publishes them to a GitHub Release.
+All of them are built automatically on GitHub Actions — every push produces the server bundle, the Server GUI and Desktop Windows `.exe` files and the Android `.apk`; every `v*` tag publishes them to a GitHub Release.
 
 ## Meet NIKO
 
@@ -36,7 +37,7 @@ Replies are plain text (no emojis or markdown clutter, because they are read alo
 | Error | coral | something went wrong |
 | Offline / Listening / Thinking | slate / aqua / cyan-violet | connection and activity states |
 
-While NIKO speaks, the bubble reacts to the actual audio level — so it visibly pulses and grows with the voice.
+While NIKO speaks, the bubble reacts to the actual audio: on desktop its outline is shaped by a 32-band live spectrum and a radial spectrum ring pulses around it (driven by the real TTS audio, not a timer); on Android the bubble's wobble and a wavy voice ring follow the real playback level measured from the audio session (with a gentle fallback pulse only if the device blocks audio capture).
 
 ## How it works
 
@@ -100,13 +101,15 @@ Set a **profile** per person or group (default `owner`). Devices with the same p
 
 ### 1. The server (pick one machine to host NIKO)
 
-**Windows** — one command in PowerShell:
+**Windows — easiest way (Server GUI):** download `NIKO-Server-GUI-0.4.0-portable.exe` from **Releases** (it is also inside `niko-server.zip`), put it in the same folder as `niko-server.mjs` (the folder created by the installer), and double-click it. Press **Start** — the app launches the server, the natural male voice and the ears for you, shows live status and logs, copies the Wi-Fi address for your phone, and can download the Ollama model or repair the voice setup with one button. No black command windows.
+
+**Windows — one command in PowerShell** (installs everything the GUI manages):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File apps\server\scripts\install.ps1
 ```
 
-It installs Node 22+ if missing, installs Ollama, sets recommended environment defaults, pulls `qwen3.5:4b` (or `-Model qwen3.5:2b`), sets up the voice services, and writes `Start-NIKO-Server.cmd` next to `niko-server.mjs`. Run that file whenever you want NIKO up — it also starts the voice services when they are installed.
+It installs Node 22+ if missing, installs Ollama, sets recommended environment defaults, pulls `qwen3.5:4b` (or `-Model qwen3.5:2b`), sets up the voice services, and writes `Start-NIKO-Server.cmd` next to `niko-server.mjs`. You can keep using that launcher or just run the GUI next to the server files.
 
 The voice setup (also available alone as `setup-voice.ps1`):
 
@@ -147,7 +150,7 @@ Health check: `http://127.0.0.1:8787/api/health` — also reports which voice se
 
 ### 2. Desktop app
 
-- Download `NIKO-Desktop-0.3.0-portable.exe` from **Releases** (or the CI artifact) and run it — no install needed.
+- Download `NIKO-Desktop-0.4.0-portable.exe` from **Releases** (or the CI artifact) and run it — no install needed.
 - Or from source: `cd apps/desktop && npm install && npm start`.
 - Browser preview of the renderer only: `npm run preview` → http://127.0.0.1:5173.
 
@@ -155,9 +158,11 @@ On first launch it looks for `http://127.0.0.1:8787`. For a server on another ma
 
 ### 3. Android app
 
-- Download the latest `app-debug.apk` from the CI artifacts (or attach it to the release) and sideload it (allow install from unknown sources).
-- On launch it looks for `http://127.0.0.1:8787` (useful if the server runs in Termux on the same phone). Double-tap the bubble → **Settings** → **Discover** finds NIKO on your Wi-Fi automatically, or type `http://<server-ip>:8787`.
-- Voice input uses Android's built-in speech recognition (needs microphone permission); replies are spoken with the system text-to-speech engine.
+- Download `NIKO-Android-release.apk` from **Releases** (or the CI artifact) and sideload it (allow install from unknown sources). The release APK is minified with R8 for better performance and smaller size; it is signed with the standard debug key, so Android may warn that it is from an unknown developer — that is expected for a sideloaded personal app.
+- On launch it looks for `http://127.0.0.1:8787` (useful if the server runs in Termux on the same phone). Double-tap the bubble → **Settings** → **Discover** finds NIKO on your Wi-Fi automatically, or type `http://<server-ip>:8787` (the Server GUI shows the exact address to copy).
+- Voice output: when the server's natural voice is running (edge-tts / Kokoro), the Android app streams the reply sentence by sentence from the server in the natural **male** voice (default `en-US-AndrewNeural`, or whichever voice you pick in the Server GUI) and drives the bubble from the real playback level. Without the server voice it falls back to the phone's text-to-speech, preferring a deep male voice and lower pitch.
+- Voice input uses Android's built-in speech recognition (needs microphone permission).
+- Performance: the bubble animation runs in the draw phase only (no per-token screen recomposition), caps at 30 fps while active and 24 fps at rest, and automatically switches to a lighter visual mode on low-RAM phones (fewer path points, no back glow layer, fewer sparks).
 
 ## Using NIKO
 
@@ -168,10 +173,11 @@ The main screen shows **only the bubble** — no title bar, no hints, no caption
 - While listening, thinking or speaking, tap the bubble again to stop / hush.
 - **Settings (desktop):** grouped into cards — Connection (server address, Find, Test, access token, memory profile), Voice (speak replies aloud, voice engine status, voice choice, speech rate; voice depth for system voices), Background (solid/translucent, color, opacity, glow), Visualizer (motion, color mode), Window (always on top, corner radius), About.
 - **Memory tab:** see what NIKO knows, search, teach it something, forget facts, delete summaries.
-- **Streaming speech:** the desktop app starts speaking the first finished sentence while NIKO is still writing, and queues the next sentences as they complete. The bubble follows the audio level while talking. Emojis, markdown and code blocks are stripped from speech.
+- **Streaming speech:** both apps start speaking the first finished sentence while NIKO is still writing, and queue the next sentences as they complete (on Android the next sentence is prefetched while the current one plays). Emojis, markdown and code blocks are stripped from speech.
+- **Audio-synced bubble:** the desktop bubble is reshaped by a 32-band spectrum analyser and surrounded by a radial spectrum ring; the Android bubble uses the real playback level to drive its wobble and a wavy voice ring. Both idle smoothly with no fake speech pulse when NIKO is silent.
 - **Translucent mode** keeps the bubble centered and stable — switching backgrounds does not move the UI.
-- **Desktop** speaks sentence by sentence while NIKO is still writing (natural voice if a TTS service is running, otherwise the system voice); the bubble follows the actual audio level while talking.
-- **v0.3.0:** persona simplified to plain NIKO, natural neural voice support (Kokoro and edge-tts bridge, auto-detected), streaming sentence-by-sentence TTS on desktop and Android with an audio-reactive bubble on desktop, emoji-free speech, desktop voice input records 16 kHz WAV with noise suppression, auto gain, voice-activity detection and whisper.cpp guidance, redesigned readable Settings, translucent layout fix, and all fictional/show references removed from the apps and docs.
+- **v0.4.0:** new **NIKO Server GUI** (one-click start/stop/restart, status cards, live logs, phone address copy, model download, voice picker); natural male voice everywhere (default edge-tts `en-US-AndrewNeural`, Android now streams the server voice with a male-preferring system fallback, desktop fallback picks male voices); desktop bubble reshaped by live 32-band spectrum + radial bars; Android bubble rewritten to be truly audio-reactive and much lighter for low-end phones (draw-phase animation, FPS cap, low-RAM mode, R8-minified release APK); streaming TTS prefetch and cancel fixes.
+- **v0.3.0:** plain NIKO persona, natural neural voice support (Kokoro and edge-tts bridge, auto-detected), emoji-free speech, desktop voice input records 16 kHz WAV with noise suppression, auto gain, voice-activity detection and whisper.cpp guidance, redesigned readable Settings, translucent layout fix, and all fictional references removed from the apps and docs.
 
 ## API summary
 
@@ -194,12 +200,12 @@ When `NIKO_TOKEN` is set, every `/api/*` route except `/api/health` requires `x-
 
 ### Voice output (natural voice)
 
-The server automatically looks for an OpenAI-style TTS service on `http://127.0.0.1:8880` (override with `NIKO_TTS_URL`, disable with `NIKO_TTS_URL=off`). Two supported options:
+The server automatically looks for an OpenAI-style TTS service on `http://127.0.0.1:8880` (override with `NIKO_TTS_URL`, disable with `NIKO_TTS_URL=off`). The Server GUI starts and monitors the bundled bridge for you. Two supported options:
 
 1. **Bundled edge-tts bridge** (`scripts/voice-bridge.py`, installed by `setup-voice.ps1`) — tiny (~15 MB Python env), no model download, natural neural voices. Includes English male/female, Turkish (`tr-TR-AhmetNeural`, `tr-TR-EmelNeural`) and Arabic (`ar-SA-HamedNeural`, `ar-EG-ShakirNeural`, `ar-SA-ZariyahNeural`) voices. In Automatic mode the server picks the matching voice when the reply is Arabic or Turkish. Needs internet while speaking.
 2. **Kokoro-FastAPI** (self-hosted, offline, ~80 MB ONNX model, English voices like `am_michael`, `am_onyx`) — run it on port 8880; the server detects Kokoro voices automatically.
 
-Settings: pick a specific voice or leave **Automatic**; `NIKO_TTS_VOICE` sets a server-side default, `NIKO_TTS_MODEL` overrides the model name sent upstream. If no TTS service is running, the desktop app falls back to the system voices (Web Speech), and the Voice card in Settings shows which engine is active.
+Settings: pick a specific voice or leave **Automatic**; `NIKO_TTS_VOICE` sets a server-side default, `NIKO_TTS_MODEL` overrides the model name sent upstream. The default voice is male (`en-US-AndrewNeural` on the edge-tts bridge); the Server GUI Settings tab has a simple voice picker (male and female voices in English, Turkish and Arabic) that writes `NIKO_TTS_VOICE` for you. If no TTS service is running, desktop falls back to system voices (preferring male voices) and Android falls back to its phone text-to-speech with a low pitch, and the Voice card in Settings shows which engine is active.
 
 Honest note: no open TTS can clone a specific actor's voice — voice cloning requires a custom trained model and a reference recording you have rights to. Kokoro and edge-tts give natural, human-sounding male and female voices instead.
 

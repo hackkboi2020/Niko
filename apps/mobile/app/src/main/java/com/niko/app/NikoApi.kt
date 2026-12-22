@@ -24,6 +24,8 @@ data class HealthInfo(
     val maxSessions: Int,
     val internetOn: Boolean,
     val sttConfigured: Boolean,
+    val ttsConfigured: Boolean,
+    val ttsEngine: String,
     val authRequired: Boolean,
     val searchProvider: String,
 )
@@ -166,6 +168,7 @@ object NikoApi {
         val conc = j.optJSONObject("concurrency") ?: JSONObject()
         val internet = j.optJSONObject("internet") ?: JSONObject()
         val stt = j.optJSONObject("stt") ?: JSONObject()
+        val tts = j.optJSONObject("tts") ?: JSONObject()
         return HealthInfo(
             version = j.optString("version", "?"),
             provider = j.optString("provider", "?"),
@@ -177,9 +180,30 @@ object NikoApi {
             maxSessions = conc.optInt("max", 4),
             internetOn = internet.optBoolean("enabled", false),
             sttConfigured = stt.optBoolean("configured", false),
+            ttsConfigured = tts.optBoolean("configured", false),
+            ttsEngine = tts.optString("engine", ""),
             authRequired = j.optBoolean("authRequired", false),
             searchProvider = internet.optString("search", ""),
         )
+    }
+
+    /** Fetches natural speech (MP3 bytes) from the server's /api/tts proxy. Returns null on any failure. */
+    fun tts(base: String, token: String, profile: String, text: String, speed: Float): ByteArray? {
+        val conn = open(URL("$base/api/tts"), "POST", authHeaders(token, profile), connectMs = 6000, readMs = 30000)
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("content-type", JSON)
+            val body = JSONObject().put("text", text).put("speed", speed.toDouble())
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            return if (bytes.isNotEmpty()) bytes else null
+        } catch (_: Exception) {
+            return null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun parseSources(arr: JSONArray?): List<ToolSource> {

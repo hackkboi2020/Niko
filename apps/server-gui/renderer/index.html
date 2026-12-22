@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>NIKO Server</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <div class="bg-glow" aria-hidden="true"></div>
+
+    <header class="top">
+      <div class="brand">
+        <img class="logo" src="../build/icon.png" alt="" width="46" height="46">
+        <div>
+          <h1>NIKO Server</h1>
+          <p class="tagline">Your companion's engine. One click, no black windows.</p>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="btnStart" class="btn primary" type="button">Start</button>
+        <button id="btnRestart" class="btn" type="button">Restart</button>
+        <button id="btnStop" class="btn danger" type="button">Stop</button>
+      </div>
+    </header>
+
+    <nav class="nav" role="tablist" aria-label="Sections">
+      <button class="nav-btn active" data-view="status" role="tab" type="button">Status</button>
+      <button class="nav-btn" data-view="settings" role="tab" type="button">Settings</button>
+      <button class="nav-btn" data-view="logs" role="tab" type="button">Logs <span id="logBadge" class="badge hidden"></span></button>
+    </nav>
+
+    <main class="main">
+      <!-- STATUS -->
+      <section id="view-status" class="view active">
+        <div id="banner" class="banner hidden">
+          <div class="banner-text">
+            <strong id="bannerTitle">Setup needed</strong>
+            <span id="bannerText"></span>
+          </div>
+          <div class="banner-actions">
+            <button id="btnChooseFolderQuick" class="btn small primary" type="button">Choose server folder</button>
+            <button id="btnNodeLink" class="btn small hidden" type="button">Get Node.js</button>
+            <button id="btnReleaseLink" class="btn small hidden" type="button">Get server files</button>
+          </div>
+        </div>
+
+        <div class="cards">
+          <div class="card" id="card-server">
+            <div class="card-head">
+              <span class="dot" id="dot-server"></span>
+              <span class="card-title">Server</span>
+            </div>
+            <div class="card-state" id="st-server">Checking…</div>
+            <div class="card-detail" id="det-server">—</div>
+            <div class="card-sub" id="sub-server"></div>
+          </div>
+
+          <div class="card" id="card-voice">
+            <div class="card-head">
+              <span class="dot" id="dot-voice"></span>
+              <span class="card-title">Natural voice</span>
+            </div>
+            <div class="card-state" id="st-voice">Checking…</div>
+            <div class="card-detail" id="det-voice">—</div>
+            <div class="card-sub" id="sub-voice"></div>
+          </div>
+
+          <div class="card" id="card-ears">
+            <div class="card-head">
+              <span class="dot" id="dot-ears"></span>
+              <span class="card-title">Ears (speech to text)</span>
+            </div>
+            <div class="card-state" id="st-ears">Checking…</div>
+            <div class="card-detail" id="det-ears">—</div>
+            <div class="card-sub" id="sub-ears"></div>
+          </div>
+
+          <div class="card" id="card-brain">
+            <div class="card-head">
+              <span class="dot" id="dot-brain"></span>
+              <span class="card-title">Brain (Ollama)</span>
+            </div>
+            <div class="card-state" id="st-brain">Checking…</div>
+            <div class="card-detail" id="det-brain">—</div>
+            <div class="card-sub" id="sub-brain">
+              <button id="btnPull" class="btn small hidden" type="button">Download model</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-box phone-box">
+          <div class="panel-box-head">
+            <span>📱 Connect your phone</span>
+          </div>
+          <div id="phoneUrls" class="url-list"></div>
+          <p class="hint">Open the NIKO app → Settings → Server address, and type one of these addresses (same Wi-Fi).</p>
+        </div>
+
+        <div class="actions-row">
+          <button id="btnSetupVoice" class="btn small" type="button">Install / repair voice</button>
+          <button id="btnOpenServer" class="btn small" type="button">Open server folder</button>
+          <button id="btnOpenData" class="btn small" type="button">Open data folder</button>
+          <button id="btnOpenLogs" class="btn small" type="button">Open log folder</button>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="view-settings" class="view">
+        <div class="settings-grid">
+          <div class="panel-box span2">
+            <div class="panel-box-head"><span>Server folder</span></div>
+            <div class="field-row">
+              <input id="setServerDir" type="text" readonly placeholder="Not found yet">
+              <button id="btnChangeDir" class="btn small" type="button">Change…</button>
+              <button id="btnAutoDir" class="btn small" type="button">Auto-detect</button>
+            </div>
+            <p class="hint">The folder that contains <code>niko-server.mjs</code>. If you put the GUI next to the server files, it finds them automatically.</p>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head"><span>Model</span></div>
+            <label class="field-label" for="setModel">Model name</label>
+            <input id="setModel" type="text" maxlength="120" spellcheck="false" placeholder="qwen3.5:4b">
+            <label class="field-label" for="setProvider">Provider</label>
+            <select id="setProvider">
+              <option value="auto">Auto (recommended)</option>
+              <option value="ollama">Ollama</option>
+              <option value="llamacpp">llama.cpp</option>
+              <option value="openai">OpenAI-compatible</option>
+              <option value="mock">Mock (demo, no model)</option>
+            </select>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head"><span>Network &amp; context</span></div>
+            <label class="field-label" for="setPort">Port</label>
+            <input id="setPort" type="number" min="1024" max="65535" step="1">
+            <label class="field-label" for="setContext">Context tokens</label>
+            <input id="setContext" type="number" min="1024" max="131072" step="1024">
+          </div>
+
+          <div class="panel-box span2">
+            <div class="panel-box-head"><span>Voice</span></div>
+            <label class="field-label" for="setVoice">Natural voice (edge-tts)</label>
+            <select id="setVoice">
+              <option value="">Default — Andrew (male)</option>
+              <option value="en-US-AndrewNeural">Andrew — English (US, male)</option>
+              <option value="en-US-BrianNeural">Brian — English (US, male)</option>
+              <option value="en-US-ChristopherNeural">Christopher — English (US, male)</option>
+              <option value="en-US-EricNeural">Eric — English (US, male)</option>
+              <option value="en-US-GuyNeural">Guy — English (US, male)</option>
+              <option value="en-US-RogerNeural">Roger — English (US, male)</option>
+              <option value="en-US-SteffanNeural">Steffan — English (US, male)</option>
+              <option value="en-GB-RyanNeural">Ryan — English (UK, male)</option>
+              <option value="en-GB-ThomasNeural">Thomas — English (UK, male)</option>
+              <option value="tr-TR-AhmetNeural">Ahmet — Türkçe (male)</option>
+              <option value="ar-SA-HamedNeural">Hamed — العربية (male)</option>
+              <option value="ar-EG-ShakirNeural">Shakir — العربية (male)</option>
+              <option value="en-US-AriaNeural">Aria — English (US, female)</option>
+              <option value="en-US-JennyNeural">Jenny — English (US, female)</option>
+              <option value="en-GB-SoniaNeural">Sonia — English (UK, female)</option>
+              <option value="tr-TR-EmelNeural">Emel — Türkçe (female)</option>
+              <option value="ar-SA-ZariyahNeural">Zariyah — العربية (female)</option>
+            </select>
+            <p class="hint">The default is a deep male voice. The phone app uses this voice as soon as the server's natural voice is running.</p>
+          </div>
+
+          <div class="panel-box span2">
+            <div class="panel-box-head"><span>Behaviour</span></div>
+            <label class="toggle-row"><input id="togStartLaunch" type="checkbox"><span>Start NIKO automatically when this app opens</span></label>
+            <label class="toggle-row"><input id="togAutoVoice" type="checkbox"><span>Start natural voice and ears with the server</span></label>
+            <label class="toggle-row"><input id="togAutoOllama" type="checkbox"><span>Try to start Ollama when it is not running</span></label>
+            <label class="toggle-row"><input id="togTray" type="checkbox"><span>Keep running in the tray when the window is closed</span></label>
+          </div>
+        </div>
+
+        <div class="save-row">
+          <button id="btnSave" class="btn primary" type="button">Save changes</button>
+          <span id="saveMsg" class="hint"></span>
+        </div>
+      </section>
+
+      <!-- LOGS -->
+      <section id="view-logs" class="view">
+        <div class="logs-bar">
+          <div class="filters" id="logFilters">
+            <button class="chip active" data-source="all" type="button">All</button>
+            <button class="chip" data-source="server" type="button">Server</button>
+            <button class="chip" data-source="voice" type="button">Voice</button>
+            <button class="chip" data-source="ears" type="button">Ears</button>
+            <button class="chip" data-source="brain" type="button">Brain</button>
+            <button class="chip" data-source="setup" type="button">Setup</button>
+            <button class="chip" data-source="gui" type="button">App</button>
+          </div>
+          <div class="logs-actions">
+            <button id="btnClearLogs" class="btn small" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="logBox" class="log-box" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

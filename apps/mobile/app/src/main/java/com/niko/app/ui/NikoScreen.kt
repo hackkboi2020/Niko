@@ -1,6 +1,8 @@
 package com.niko.app.ui
 
 import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,11 +61,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,12 +111,9 @@ fun NikoApp(vm: NikoViewModel) {
     }
     val handleDoubleTap: () -> Unit = { vm.openPanel() }
 
-    val time = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        val start = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now -> time.floatValue = (now - start) / 1_000_000_000f }
-        }
+    val lowPower = remember {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        am != null && (am.isLowRamDevice || am.memoryClass <= 256)
     }
     BackHandler(enabled = vm.panelOpen) { vm.closePanel() }
 
@@ -130,7 +127,6 @@ fun NikoApp(vm: NikoViewModel) {
         val density = LocalDensity.current
         val imeOpen = WindowInsets.ime.getBottom(density) > 0
         val panelHeight: Dp = maxHeight * (if (imeOpen) 0.60f else 0.65f)
-        val pulseKey = vm.messages.lastOrNull()?.content?.length ?: 0
 
         if (vm.visualState != "offline" && vm.ambientGlow > 0.01f) {
             val aura = paletteFor(vm.visualState, vm.mood, vm.vizColorMode, vm.vizColor)
@@ -155,12 +151,12 @@ fun NikoApp(vm: NikoViewModel) {
                 state = vm.visualState,
                 mood = vm.mood,
                 compact = false,
-                time = time.floatValue,
-                pulseKey = pulseKey,
+                voiceLevel = { vm.voiceLevel },
                 modifier = Modifier.fillMaxSize(),
                 intensity = vm.vizStrength,
                 vizMode = vm.vizColorMode,
                 vizColor = vm.vizColor,
+                lowPower = lowPower,
                 onTap = handleTap,
                 onDoubleTap = handleDoubleTap,
             )
@@ -169,12 +165,12 @@ fun NikoApp(vm: NikoViewModel) {
                 state = vm.visualState,
                 mood = vm.mood,
                 compact = true,
-                time = time.floatValue,
-                pulseKey = pulseKey,
+                voiceLevel = { vm.voiceLevel },
                 modifier = Modifier.fillMaxWidth().height(192.dp),
                 intensity = vm.vizStrength,
                 vizMode = vm.vizColorMode,
                 vizColor = vm.vizColor,
+                lowPower = lowPower,
                 onTap = handleTap,
                 onDoubleTap = handleDoubleTap,
             )
@@ -951,21 +947,30 @@ private fun SettingsTab(vm: NikoViewModel) {
                 inactiveTickColor = Color(0x33FFFFFF),
             ),
         )
-        val pitchText = (((vm.voicePitch * 100).roundToInt()).toFloat() / 100f).toString()
-        FieldLabel("Voice depth · ${pitchText} (lower = deeper)")
-        Slider(
-            value = vm.voicePitch,
-            onValueChange = { vm.updateVoicePitch(it) },
-            valueRange = 0.4f..1.3f,
-            steps = 17,
-            colors = nikoSliderColors(),
-        )
-        Text(
-            "Automatic mode prefers a deep male system voice in your language, and lower depth makes it deeper. Emojis are skipped from speech. Tap the bubble to talk; tap again while listening or speaking to stop.",
-            color = TextFaint,
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp,
-        )
+        if (vm.ttsConfigured) {
+            Text(
+                "Natural voice active — ${vm.ttsEngineLabel}. NIKO speaks with the server's male neural voice sentence by sentence, and the bubble reacts to the actual audio. Speed applies to the natural voice too.",
+                color = TextFaint,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        } else {
+            val pitchText = (((vm.voicePitch * 100).roundToInt()).toFloat() / 100f).toString()
+            FieldLabel("Voice depth · ${pitchText} (lower = deeper)")
+            Slider(
+                value = vm.voicePitch,
+                onValueChange = { vm.updateVoicePitch(it) },
+                valueRange = 0.4f..1.3f,
+                steps = 17,
+                colors = nikoSliderColors(),
+            )
+            Text(
+                "Using the phone's system voice (prefers a deep male voice in your language; lower depth makes it deeper). Start NIKO's voice services on the server for the natural male voice. Emojis are skipped from speech. Tap the bubble to talk; tap again while listening or speaking to stop.",
+                color = TextFaint,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
 
         GroupTitle("Appearance")
         FieldLabel("Background color · ${vm.bgColor}")
@@ -1042,7 +1047,7 @@ private fun SettingsTab(vm: NikoViewModel) {
             )
             Spacer(Modifier.height(8.dp))
             val serverVersion = vm.health?.version ?: "—"
-            Text("Android v0.3.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
+            Text("Android v0.4.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
         }
         Spacer(Modifier.height(18.dp))
     }

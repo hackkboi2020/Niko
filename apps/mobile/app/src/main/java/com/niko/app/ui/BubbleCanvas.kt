@@ -7,10 +7,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -18,10 +19,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -95,24 +94,28 @@ private fun lerpPal(a: Pal, b: Pal, t: Float): Pal {
 }
 
 private fun targetAmplitude(state: String): Float = when (state) {
-    "listening" -> 0.62f
-    "thinking" -> 0.42f
-    "speaking" -> 0.44f
+    "listening" -> 0.58f
+    "thinking" -> 0.40f
+    "speaking" -> 0.34f
     "offline" -> 0.10f
-    else -> 0.24f
+    else -> 0.22f
 }
 
+/**
+ * NIKO bubble. The per-frame clock and the audio level are read inside the draw lambda only,
+ * so the rest of the screen never recomposes while the bubble animates — important on low-end phones.
+ */
 @Composable
 fun NikoBubble(
     state: String,
     mood: String,
     compact: Boolean,
-    time: Float,
-    pulseKey: Int,
+    voiceLevel: () -> Float,
     modifier: Modifier = Modifier,
     intensity: Float = 0.35f,
     vizMode: String = "auto",
     vizColor: String = "#7cf29c",
+    lowPower: Boolean = false,
     onTap: () -> Unit,
     onDoubleTap: () -> Unit,
 ) {
@@ -138,27 +141,26 @@ fun NikoBubble(
         amp.animateTo(targetAmplitude(state), tween(550))
     }
 
-    // Token / speech pulses.
-    val pulse = remember { Animatable(0f) }
-    var lastPulseKey by remember { mutableIntStateOf(-1) }
+    // Frame clock, capped to 30 fps while active and 24 fps at rest to save battery/CPU on weak phones.
+    val time = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(state) {
-        if (state == "speaking") {
-            while (true) {
-                pulse.snapTo(1f)
-                pulse.animateTo(0f, tween(560))
-                delay(280)
+        var lastSec = 0f
+        val active = state == "speaking" || state == "thinking" || state == "listening"
+        val minDt = if (active) 1f / 30f else 1f / 24f
+        while (true) {
+            withFrameNanos { now ->
+                val sec = now / 1_000_000_000f
+                if (sec - lastSec >= minDt) {
+                    lastSec = sec
+                    time.floatValue = sec
+                }
             }
         }
     }
-    LaunchedEffect(pulseKey, state) {
-        if (pulseKey != lastPulseKey) {
-            lastPulseKey = pulseKey
-            if (state == "thinking" || state == "speaking" || state == "listening") {
-                pulse.snapTo(1f)
-                pulse.animateTo(0f, tween(450))
-            }
-        }
-    }
+
+    val mainPath = remember { Path() }
+    val backPath = remember { Path() }
+    val wavePath = remember { Path() }
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
@@ -171,10 +173,11 @@ fun NikoBubble(
         val w = size.width
         val h = size.height
         val cx = w / 2f
-        val t = time
+        val t = time.floatValue
         val pal = lerpPal(palFrom, palTo, palT.value)
         val glow = 0.55f + vis * 0.5f
-        val a = (amp.value + pulse.value * (0.10f + vis * 0.42f)).coerceIn(0f, 1.25f)
+        val voice = if (state == "speaking") voiceLevel().coerceIn(0f, 1f) else 0f
+        val a = (amp.value + voice * 0.55f).coerceIn(0f, 1.5f)
 
         val cy: Float
         val baseR: Float
@@ -185,55 +188,44 @@ fun NikoBubble(
             cy = h * 0.445f
             baseR = minOf(w * 0.27f, h * 0.175f, 150.dp.toPx())
         }
-        val breathe = (0.018f * sin(t * 1.05f) + 0.010f * sin(t * 0.55f + 1.2f)) * (0.4f + vis * 0.9f)
-        val r = baseR * (1f + breathe + pulse.value * (0.012f + vis * 0.03f))
+        val breathe = (0.016f * sin(t * 1.05f) + 0.009f * sin(t * 0.55f + 1.2f)) * (0.4f + vis * 0.9f)
+        val r = baseR * (1f + breathe + voice * 0.055f)
         val center = Offset(cx, cy)
 
-        fun blob(radius: Float, phase: Float): Path {
-            val path = Path()
-            val wobble = (0.15f + a * 0.20f) * (0.25f + vis * 0.85f)
-            val n = 84
-            for (i in 0..n) {
-                val th = (i.toFloat() / n) * (2.0 * PI).toFloat()
+        val speed = 1f + voice * 0.9f
+        val wobble = (0.10f + a * 0.16f + voice * 0.10f) * (0.2f + vis * 0.8f)
+        val points = if (lowPower) 36 else 56
+        val twoPi = (2.0 * PI).toFloat()
+
+        fun buildBlob(path: Path, radius: Float, phase: Float) {
+            path.reset()
+            for (i in 0..points) {
+                val th = (i.toFloat() / points) * twoPi
                 val lobes =
-                    0.52f * sin(3f * th + 0.6f + phase * 0.55f + t * 0.38f) +
-                        0.30f * sin(5f * th + 1.4f - phase * 0.42f - t * 0.30f) +
-                        0.18f * sin(2f * th + 2.1f + phase * 0.30f + t * 0.22f)
+                    0.52f * sin(3f * th + 0.6f + phase * 0.55f + t * 0.38f * speed) +
+                        0.30f * sin(5f * th + 1.4f - phase * 0.42f - t * 0.30f * speed) +
+                        0.18f * sin(2f * th + 2.1f + phase * 0.30f + t * 0.22f * speed)
                 val rr = radius * (1f + wobble * lobes)
                 val x = cx + rr * cos(th)
                 val y = cy + rr * sin(th)
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
-            return path
         }
 
-        // Outer halo bloom.
-        val haloR = r * 2.35f
+        // Outer halo bloom (single gradient, plus blend).
+        val haloR = r * 2.15f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    pal.halo.copy(alpha = (0.30f + a * 0.10f) * glow),
-                    pal.halo.copy(alpha = (0.08f + a * 0.04f) * glow),
+                    pal.halo.copy(alpha = (0.30f + a * 0.08f) * glow),
+                    pal.halo.copy(alpha = 0.07f * glow),
                     Color.Transparent,
                 ),
                 center = center,
                 radius = haloR,
             ),
             radius = haloR,
-            center = center,
-            blendMode = BlendMode.Plus,
-        )
-
-        // Soft energy field behind the blob.
-        val backR = r * 1.9f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(pal.halo.copy(alpha = (0.12f + a * 0.10f) * glow), Color.Transparent),
-                center = center,
-                radius = backR,
-            ),
-            radius = backR,
             center = center,
             blendMode = BlendMode.Plus,
         )
@@ -252,20 +244,22 @@ fun NikoBubble(
             }
         }
 
-        // Back blob (shifted, translucent).
-        val backPath = blob(r * 1.10f, 2.4f)
-        drawPath(
-            path = backPath,
-            brush = Brush.radialGradient(
-                colors = listOf(pal.halo.copy(alpha = 0.22f * glow), pal.mid.copy(alpha = 0.12f * glow), Color.Transparent),
-                center = Offset(cx + r * 0.06f, cy - r * 0.05f),
-                radius = r * 1.45f,
-            ),
-            blendMode = BlendMode.Plus,
-        )
+        // Soft back blob (skipped on low-end phones).
+        if (!lowPower) {
+            buildBlob(backPath, r * 1.09f, 2.4f)
+            drawPath(
+                path = backPath,
+                brush = Brush.radialGradient(
+                    colors = listOf(pal.halo.copy(alpha = 0.20f * glow), pal.mid.copy(alpha = 0.10f * glow), Color.Transparent),
+                    center = Offset(cx + r * 0.06f, cy - r * 0.05f),
+                    radius = r * 1.4f,
+                ),
+                blendMode = BlendMode.Plus,
+            )
+        }
 
         // Main blob.
-        val mainPath = blob(r, 0f)
+        buildBlob(mainPath, r, 0f)
         drawPath(
             path = mainPath,
             brush = Brush.radialGradient(
@@ -279,51 +273,32 @@ fun NikoBubble(
             ),
         )
 
-        // Inner shading + highlight, clipped to the blob.
-        clipPath(mainPath) {
-            val shadeCenter = Offset(cx + r * 0.22f, cy + r * 0.42f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.Transparent, pal.dark.copy(alpha = 0.55f)),
-                    center = shadeCenter,
-                    radius = r * 1.25f,
-                ),
+        // Inner shading + highlight drawn as inset radial gradients (no clipPath — much cheaper on weak GPUs).
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(pal.dark.copy(alpha = 0.42f), pal.dark.copy(alpha = 0.14f), Color.Transparent),
+                center = Offset(cx + r * 0.62f, cy + r * 0.72f),
                 radius = r * 1.25f,
-                center = shadeCenter,
-            )
-            val hiCenter = Offset(cx - r * 0.33f, cy - r * 0.37f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(pal.core.copy(alpha = 0.40f), Color.Transparent),
-                    center = hiCenter,
-                    radius = r * 0.72f,
-                ),
-                radius = r * 0.72f,
-                center = hiCenter,
-                blendMode = BlendMode.Plus,
-            )
-            // Inner swirls that drift with time.
-            for (i in 0..1) {
-                val sx = cx + r * 0.22f * cos(t * (0.35f + i * 0.12f) + i * 2.2f)
-                val sy = cy + r * 0.20f * sin(t * (0.28f + i * 0.10f) + i * 1.7f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(pal.rim.copy(alpha = 0.08f), Color.Transparent),
-                        center = Offset(sx, sy),
-                        radius = r * 0.55f,
-                    ),
-                    radius = r * 0.55f,
-                    center = Offset(sx, sy),
-                    blendMode = BlendMode.Plus,
-                )
-            }
-        }
+            ),
+            radius = r * 0.94f,
+            center = center,
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(pal.core.copy(alpha = 0.36f), Color.Transparent),
+                center = Offset(cx - r * 0.30f, cy - r * 0.34f),
+                radius = r * 0.70f,
+            ),
+            radius = r * 0.70f,
+            center = Offset(cx - r * 0.30f, cy - r * 0.34f),
+            blendMode = BlendMode.Plus,
+        )
 
         // Wide rim glow.
         drawPath(
             path = mainPath,
-            color = pal.rim.copy(alpha = (0.10f + a * 0.06f) * glow),
-            style = Stroke(width = max(2f, r * 0.11f)),
+            color = pal.rim.copy(alpha = (0.09f + a * 0.05f) * glow),
+            style = Stroke(width = max(2f, r * 0.10f)),
             blendMode = BlendMode.Plus,
         )
 
@@ -338,8 +313,30 @@ fun NikoBubble(
             style = Stroke(width = max(1.6f, r * 0.036f)),
         )
 
+        // Live voice ring: a wobbly waveform ring around the bubble driven by the actual speaking level.
+        if (voice > 0.03f) {
+            wavePath.reset()
+            val n = if (lowPower) 40 else 64
+            val ringR = r * 1.16f
+            for (i in 0..n) {
+                val th = (i.toFloat() / n) * twoPi
+                val ampR = r * (0.03f + voice * 0.13f)
+                val rr = ringR + ampR * sin(7f * th + t * 7f) * (0.55f + 0.45f * sin(3f * th - t * 4.2f))
+                val x = cx + rr * cos(th)
+                val y = cy + rr * sin(th)
+                if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+            }
+            wavePath.close()
+            drawPath(
+                path = wavePath,
+                color = pal.rim.copy(alpha = (0.18f + voice * 0.34f) * (0.5f + glow * 0.5f)),
+                style = Stroke(width = max(1.4f, r * 0.022f)),
+                blendMode = BlendMode.Plus,
+            )
+        }
+
         // Drifting sparks.
-        val sparkCount = 14
+        val sparkCount = if (lowPower) 5 else 9
         for (i in 0 until sparkCount) {
             val seed = i * 2.399963f
             val orbit = 1.15f + 0.55f * ((0.5f + 0.5f * sin(seed * 3.1f)) + 0.10f * sin(t * 0.35f + seed))
