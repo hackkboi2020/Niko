@@ -1114,7 +1114,7 @@ class NikoViewModel(app: Application) : AndroidViewModel(app) {
                     return@suspendCancellableCoroutine
                 }
                 activePlayer = mp
-                activeFinish = finish
+                activeFinish = { ok -> finish(ok) }
                 startVisualizer(mp, gen)
                 activity = "speaking"
                 mp.start()
