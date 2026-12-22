@@ -81,7 +81,7 @@
           <div class="card" id="card-brain">
             <div class="card-head">
               <span class="dot" id="dot-brain"></span>
-              <span class="card-title">Brain (Ollama)</span>
+              <span class="card-title" id="title-brain">Brain</span>
             </div>
             <div class="card-state" id="st-brain">Checking…</div>
             <div class="card-detail" id="det-brain">—</div>
@@ -126,12 +126,13 @@
             <input id="setModel" type="text" maxlength="120" spellcheck="false" placeholder="qwen3.5:4b">
             <label class="field-label" for="setProvider">Provider</label>
             <select id="setProvider">
-              <option value="auto">Auto (recommended)</option>
-              <option value="ollama">Ollama</option>
-              <option value="llamacpp">llama.cpp</option>
-              <option value="openai">OpenAI-compatible</option>
+              <option value="auto">Auto — Ollama first, then local API server</option>
+              <option value="ollama">Ollama (local)</option>
+              <option value="llamacpp">llama.cpp / LM Studio / local OpenAI-compatible</option>
+              <option value="openai">Cloud AI — OpenAI-compatible API (no local model)</option>
               <option value="mock">Mock (demo, no model)</option>
             </select>
+            <p class="hint">For internet AI, choose a cloud option here and fill in the Cloud AI panel below.</p>
           </div>
 
           <div class="panel-box">
@@ -140,6 +141,45 @@
             <input id="setPort" type="number" min="1024" max="65535" step="1">
             <label class="field-label" for="setContext">Context tokens</label>
             <input id="setContext" type="number" min="1024" max="131072" step="1024">
+          </div>
+
+          <div class="panel-box span2" id="cloudPanel">
+            <div class="panel-box-head"><span>Cloud AI — run the brain on the internet (API key)</span></div>
+            <div class="cloud-grid">
+              <div>
+                <label class="field-label" for="setCloudPreset">Quick setup</label>
+                <div class="field-row">
+                  <select id="setCloudPreset">
+                    <option value="">Choose a provider…</option>
+                    <option value="openrouter">OpenRouter (has free models)</option>
+                    <option value="groq">Groq (fast, free tier)</option>
+                    <option value="gemini">Google Gemini (free tier)</option>
+                    <option value="openai">OpenAI (paid)</option>
+                    <option value="deepseek">DeepSeek (low cost)</option>
+                    <option value="mistral">Mistral (free tier)</option>
+                    <option value="together">Together AI</option>
+                    <option value="cerebras">Cerebras (fast, free tier)</option>
+                    <option value="custom">Custom / local server</option>
+                  </select>
+                  <button id="btnGetKey" class="btn small hidden" type="button">Get a key ↗</button>
+                </div>
+              </div>
+              <div>
+                <label class="field-label" for="setLlmUrl">API base URL</label>
+                <input id="setLlmUrl" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="https://openrouter.ai/api/v1">
+              </div>
+              <div>
+                <label class="field-label" for="setApiKey">API key</label>
+                <input id="setApiKey" type="password" maxlength="400" spellcheck="false" autocomplete="off" placeholder="Paste your API key">
+              </div>
+              <div>
+                <label class="field-label">&nbsp;</label>
+                <button id="btnTestCloud" class="btn small" type="button">Test key</button>
+              </div>
+            </div>
+            <label class="toggle-row" id="clearKeyRow" style="display:none"><input id="chkClearKey" type="checkbox"><span>Remove the saved API key when saving</span></label>
+            <p class="hint" id="cloudHint"></p>
+            <p class="hint" id="cloudTestMsg"></p>
           </div>
 
           <div class="panel-box span2">

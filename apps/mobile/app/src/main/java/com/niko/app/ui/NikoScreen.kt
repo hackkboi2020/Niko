@@ -1040,14 +1040,14 @@ private fun SettingsTab(vm: NikoViewModel) {
             Text("NIKO", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Your personal AI companion. Runs on your own hardware with a local LLM, remembers what matters across sessions, and can search the web when you ask.",
+                "Your personal AI companion. Runs on your own hardware with a local LLM or on a cloud AI API with your own key, remembers what matters across sessions, and can search the web when you ask.",
                 color = TextDim,
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
             )
             Spacer(Modifier.height(8.dp))
             val serverVersion = vm.health?.version ?: "—"
-            Text("Android v0.4.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
+            Text("Android v0.5.0 · server v$serverVersion · device ${vm.deviceName}", color = TextFaint, fontSize = 11.sp)
         }
         Spacer(Modifier.height(18.dp))
     }

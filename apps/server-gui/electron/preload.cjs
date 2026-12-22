@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('nikoServer', {
   clearLogs: () => ipcRenderer.invoke('gui:clear-logs'),
   pullModel: () => ipcRenderer.invoke('gui:pull-model'),
   setupVoice: () => ipcRenderer.invoke('gui:setup-voice'),
+  testCloud: (payload) => ipcRenderer.invoke('gui:test-cloud', payload),
   onStatus: (cb) => on('status', cb),
   onLog: (cb) => on('log', cb),
   onLogsCleared: (cb) => on('logs-cleared', cb),

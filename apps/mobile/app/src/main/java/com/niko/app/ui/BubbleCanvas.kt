@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -94,11 +95,11 @@ private fun lerpPal(a: Pal, b: Pal, t: Float): Pal {
 }
 
 private fun targetAmplitude(state: String): Float = when (state) {
-    "listening" -> 0.58f
-    "thinking" -> 0.40f
-    "speaking" -> 0.34f
+    "listening" -> 0.62f
+    "thinking" -> 0.42f
+    "speaking" -> 0.28f
     "offline" -> 0.10f
-    else -> 0.22f
+    else -> 0.24f
 }
 
 /**
@@ -160,7 +161,6 @@ fun NikoBubble(
 
     val mainPath = remember { Path() }
     val backPath = remember { Path() }
-    val wavePath = remember { Path() }
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
@@ -177,7 +177,7 @@ fun NikoBubble(
         val pal = lerpPal(palFrom, palTo, palT.value)
         val glow = 0.55f + vis * 0.5f
         val voice = if (state == "speaking") voiceLevel().coerceIn(0f, 1f) else 0f
-        val a = (amp.value + voice * 0.55f).coerceIn(0f, 1.5f)
+        val a = (amp.value + voice * 0.40f).coerceIn(0f, 1.5f)
 
         val cy: Float
         val baseR: Float
@@ -188,24 +188,35 @@ fun NikoBubble(
             cy = h * 0.445f
             baseR = minOf(w * 0.27f, h * 0.175f, 150.dp.toPx())
         }
-        val breathe = (0.016f * sin(t * 1.05f) + 0.009f * sin(t * 0.55f + 1.2f)) * (0.4f + vis * 0.9f)
-        val r = baseR * (1f + breathe + voice * 0.055f)
+        val breathe = 1f + (0.024f * sin(t * 1.05f) + 0.012f * sin(t * 0.55f + 1.2f)) * (0.4f + vis * 0.9f)
+        val r = baseR * breathe * (1f + voice * 0.045f)
         val center = Offset(cx, cy)
-
-        val speed = 1f + voice * 0.9f
-        val wobble = (0.10f + a * 0.16f + voice * 0.10f) * (0.2f + vis * 0.8f)
-        val points = if (lowPower) 36 else 56
         val twoPi = (2.0 * PI).toFloat()
+        val points = if (lowPower) 36 else 56
+        val audioW = r * voice * (0.24f + vis * 0.3f)
 
-        fun buildBlob(path: Path, radius: Float, phase: Float) {
+        // Same organic 7-harmonic silhouette as the desktop renderer. While speaking, the edge
+        // ripples with the live voice level instead of a separate ring around the bubble.
+        fun buildBlob(path: Path, radius: Float, time: Float, ampValue: Float, phase: Float) {
             path.reset()
+            val wobble = (0.38f + ampValue * 1.1f) * (0.1f + vis * 0.55f)
+            val seedFactor = if (phase != 0f) 0.45f else 1f
             for (i in 0..points) {
                 val th = (i.toFloat() / points) * twoPi
-                val lobes =
-                    0.52f * sin(3f * th + 0.6f + phase * 0.55f + t * 0.38f * speed) +
-                        0.30f * sin(5f * th + 1.4f - phase * 0.42f - t * 0.30f * speed) +
-                        0.18f * sin(2f * th + 2.1f + phase * 0.30f + t * 0.22f * speed)
-                val rr = radius * (1f + wobble * lobes)
+                val wob =
+                    0.068f * sin(3f * th + time * 0.82f + phase) +
+                        0.052f * sin(5f * th - time * 1.18f + phase * 2.1f) +
+                        0.030f * sin(7f * th + time * 1.62f + phase * 3.3f) +
+                        0.026f * sin(2f * th + time * 0.60f + phase * 0.7f) +
+                        0.018f * sin(9f * th - time * 2.00f + phase * 1.4f) +
+                        0.020f * sin(4f * th + time * 1.05f + phase * 4.2f) +
+                        0.012f * sin(11f * th + time * 2.40f + phase * 5.1f)
+                val spec = if (voice > 0.001f) {
+                    (0.50f * sin(2f * th + time * 5.2f) +
+                        0.35f * sin(3f * th - time * 6.8f) +
+                        0.20f * sin(4f * th + time * 8.1f)) * audioW * 0.45f
+                } else 0f
+                val rr = radius * (1f + wobble * wob) + spec * seedFactor
                 val x = cx + rr * cos(th)
                 val y = cy + rr * sin(th)
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
@@ -213,14 +224,16 @@ fun NikoBubble(
             path.close()
         }
 
-        // Outer halo bloom (single gradient, plus blend).
-        val haloR = r * 2.15f
+        // Outer bloom / aura (two soft gradients, plus blend).
+        val haloR = r * 2.55f
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(
-                    pal.halo.copy(alpha = (0.30f + a * 0.08f) * glow),
-                    pal.halo.copy(alpha = 0.07f * glow),
-                    Color.Transparent,
+                colorStops = arrayOf(
+                    0.0f to pal.halo.copy(alpha = 0.24f * glow),
+                    0.12f to pal.halo.copy(alpha = 0.24f * glow),
+                    0.40f to pal.halo.copy(alpha = 0.09f * glow),
+                    0.72f to pal.halo.copy(alpha = 0.028f * glow),
+                    1.0f to Color.Transparent,
                 ),
                 center = center,
                 radius = haloR,
@@ -229,111 +242,145 @@ fun NikoBubble(
             center = center,
             blendMode = BlendMode.Plus,
         )
+        val midGlowR = r * 1.7f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to pal.mid.copy(alpha = 0.15f * glow),
+                    0.24f to pal.mid.copy(alpha = 0.15f * glow),
+                    1.0f to Color.Transparent,
+                ),
+                center = center,
+                radius = midGlowR,
+            ),
+            radius = midGlowR,
+            center = center,
+            blendMode = BlendMode.Plus,
+        )
 
         // Listening sonar rings.
         if (state == "listening") {
-            for (i in 0..2) {
-                val phase = ((t * 0.55f) + i / 3f) % 1f
-                val ringR = r * (1.18f + phase * 0.78f)
+            for (i in 0..1) {
+                val phase = ((t * 0.75f) + i * 0.5f) % 1f
                 drawCircle(
-                    color = pal.rim.copy(alpha = 0.24f * glow * (1f - phase)),
-                    radius = ringR,
+                    color = pal.rim.copy(alpha = 0.22f * glow * (1f - phase)),
+                    radius = r * (1.18f + phase * 0.42f),
                     center = center,
                     style = Stroke(width = max(1.5f, r * 0.012f)),
+                    blendMode = BlendMode.Plus,
                 )
             }
         }
 
-        // Soft back blob (skipped on low-end phones).
+        // Soft back layer (skipped on low-end phones).
         if (!lowPower) {
-            buildBlob(backPath, r * 1.09f, 2.4f)
+            buildBlob(backPath, r * 1.075f, t * 0.9f, a * 1.2f, 2.4f)
             drawPath(
                 path = backPath,
                 brush = Brush.radialGradient(
-                    colors = listOf(pal.halo.copy(alpha = 0.20f * glow), pal.mid.copy(alpha = 0.10f * glow), Color.Transparent),
-                    center = Offset(cx + r * 0.06f, cy - r * 0.05f),
-                    radius = r * 1.4f,
+                    colorStops = arrayOf(
+                        0.0f to pal.mid.copy(alpha = 0.20f * glow),
+                        0.62f to pal.dark.copy(alpha = 0.16f * glow),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset(cx - r * 0.22f, cy - r * 0.28f),
+                    radius = r * 1.38f,
                 ),
-                blendMode = BlendMode.Plus,
             )
         }
 
-        // Main blob.
-        buildBlob(mainPath, r, 0f)
+        // Main organic blob.
+        buildBlob(mainPath, r, t, a, 0f)
         drawPath(
             path = mainPath,
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
-                    0.0f to pal.core,
-                    0.42f to pal.mid,
-                    1.0f to pal.dark,
+                    0.0f to pal.core.copy(alpha = 0.98f),
+                    0.26f to pal.mid.copy(alpha = 0.97f),
+                    0.58f to pal.mid.copy(alpha = 0.84f),
+                    0.88f to pal.dark.copy(alpha = 0.90f),
+                    1.0f to pal.dark.copy(alpha = 0.97f),
                 ),
-                center = Offset(cx - r * 0.26f, cy - r * 0.30f),
-                radius = r * 1.72f,
+                center = Offset(cx - r * 0.34f, cy - r * 0.40f),
+                radius = r * 1.35f,
             ),
         )
 
-        // Inner shading + highlight drawn as inset radial gradients (no clipPath — much cheaper on weak GPUs).
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(pal.dark.copy(alpha = 0.42f), pal.dark.copy(alpha = 0.14f), Color.Transparent),
-                center = Offset(cx + r * 0.62f, cy + r * 0.72f),
-                radius = r * 1.25f,
-            ),
-            radius = r * 0.94f,
-            center = center,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(pal.core.copy(alpha = 0.36f), Color.Transparent),
-                center = Offset(cx - r * 0.30f, cy - r * 0.34f),
-                radius = r * 0.70f,
-            ),
-            radius = r * 0.70f,
-            center = Offset(cx - r * 0.30f, cy - r * 0.34f),
-            blendMode = BlendMode.Plus,
-        )
+        // Depth, inner light and slow swirls, clipped to the blob.
+        clipPath(mainPath) {
+            val depthC = Offset(cx + r * 0.2f, cy + r * 0.26f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to pal.dark.copy(alpha = 0.62f),
+                        0.55f to pal.dark.copy(alpha = 0.22f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = depthC,
+                    radius = r * 0.98f,
+                ),
+                radius = r * 0.98f,
+                center = depthC,
+            )
+            val lightC = Offset(cx - r * 0.3f, cy - r * 0.35f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to pal.core.copy(alpha = 0.36f),
+                        0.45f to pal.core.copy(alpha = 0.10f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = lightC,
+                    radius = r * 0.78f,
+                ),
+                radius = r * 0.78f,
+                center = lightC,
+            )
+            if (!lowPower) {
+                for (k in 0..2) {
+                    val ang = t * (0.32f + k * 0.11f) + k * 2.1f
+                    val ox = cx + cos(ang) * r * 0.4f
+                    val oy = cy + sin(ang * 0.9f + 1f) * r * 0.34f
+                    val rr = r * (0.36f + 0.065f * k)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                (if (k % 2 == 1) pal.core else pal.mid).copy(alpha = 0.08f),
+                                pal.mid.copy(alpha = 0f),
+                            ),
+                            center = Offset(ox, oy),
+                            radius = rr,
+                        ),
+                        radius = rr,
+                        center = Offset(ox, oy),
+                    )
+                }
+            }
+        }
 
-        // Wide rim glow.
-        drawPath(
-            path = mainPath,
-            color = pal.rim.copy(alpha = (0.09f + a * 0.05f) * glow),
-            style = Stroke(width = max(2f, r * 0.10f)),
-            blendMode = BlendMode.Plus,
-        )
-
-        // Crisp rim.
+        // Luminous rim: crisp gradient stroke plus a wide soft glow.
+        buildBlob(mainPath, r * 1.004f, t, a, 0f)
         drawPath(
             path = mainPath,
             brush = Brush.linearGradient(
-                colors = listOf(pal.rim, pal.core.copy(alpha = 0.82f), pal.mid.copy(alpha = 0.78f), pal.rim),
-                start = Offset(cx - r, cy - r),
-                end = Offset(cx + r, cy + r),
+                colorStops = arrayOf(
+                    0.0f to pal.core.copy(alpha = 0.82f),
+                    0.34f to pal.rim.copy(alpha = 0.22f),
+                    0.66f to pal.rim.copy(alpha = 0.42f),
+                    1.0f to pal.rim.copy(alpha = 0.90f),
+                ),
+                start = Offset(cx - r * 0.85f, cy - r * 0.85f),
+                end = Offset(cx + r * 0.85f, cy + r * 0.85f),
             ),
-            style = Stroke(width = max(1.6f, r * 0.036f)),
+            style = Stroke(width = max(1.6f, r * 0.034f)),
+            blendMode = BlendMode.Plus,
         )
-
-        // Live voice ring: a wobbly waveform ring around the bubble driven by the actual speaking level.
-        if (voice > 0.03f) {
-            wavePath.reset()
-            val n = if (lowPower) 40 else 64
-            val ringR = r * 1.16f
-            for (i in 0..n) {
-                val th = (i.toFloat() / n) * twoPi
-                val ampR = r * (0.03f + voice * 0.13f)
-                val rr = ringR + ampR * sin(7f * th + t * 7f) * (0.55f + 0.45f * sin(3f * th - t * 4.2f))
-                val x = cx + rr * cos(th)
-                val y = cy + rr * sin(th)
-                if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-            }
-            wavePath.close()
-            drawPath(
-                path = wavePath,
-                color = pal.rim.copy(alpha = (0.18f + voice * 0.34f) * (0.5f + glow * 0.5f)),
-                style = Stroke(width = max(1.4f, r * 0.022f)),
-                blendMode = BlendMode.Plus,
-            )
-        }
+        drawPath(
+            path = mainPath,
+            color = pal.rim.copy(alpha = (0.09f + voice * 0.08f) * glow),
+            style = Stroke(width = max(3f, r * 0.09f)),
+            blendMode = BlendMode.Plus,
+        )
 
         // Drifting sparks.
         val sparkCount = if (lowPower) 5 else 9

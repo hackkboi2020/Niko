@@ -57,7 +57,7 @@ function bool(v: string | undefined, fallback: boolean): boolean {
 }
 
 export const DEFAULT_MODEL = 'qwen3.5:4b';
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const providerRaw = (env.NIKO_PROVIDER ?? 'auto').toLowerCase();

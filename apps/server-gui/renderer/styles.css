@@ -241,6 +241,16 @@ h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: 0.2px; }
 
 .hint { color: var(--muted); font-size: 12px; margin: 9px 0 0; line-height: 1.45; }
 .hint code { font-family: "Cascadia Mono", Consolas, monospace; color: #a9ffe0; }
+.hint.ok { color: var(--good); }
+.hint.warn { color: var(--warn); }
+.hint.err { color: var(--bad); }
+.cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  align-items: end;
+}
+.cloud-grid > div { min-width: 0; }
 
 .actions-row {
   display: flex;
@@ -259,7 +269,7 @@ h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: 0.2px; }
 .field-label { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin: 10px 0 5px; }
 .panel-box > .field-label:first-of-type { margin-top: 0; }
 
-input[type="text"], input[type="number"], select {
+input[type="text"], input[type="number"], input[type="password"], select {
   width: 100%;
   background: rgba(0, 0, 0, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.12);

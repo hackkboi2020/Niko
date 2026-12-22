@@ -19,6 +19,37 @@ function snippet(text: string, max = 240): string {
   return clean.length > max ? clean.slice(0, max - 1) + '…' : clean;
 }
 
+/**
+ * Normalizes a user-supplied OpenAI-compatible base URL so both bare hosts
+ * ("https://api.openai.com"), versioned bases (".../v1", ".../v1beta/openai")
+ * and full endpoint URLs (".../v1/chat/completions") resolve to the same base.
+ */
+export function openAiBase(raw: string): string {
+  let base = (raw || '').trim().replace(/\/+$/, '');
+  if (!base) return '';
+  base = base.replace(/\/(chat\/completions|completions|models)$/i, '');
+  if (/\/(v\d+[a-z0-9]*|openai)$/i.test(base)) return base;
+  return `${base}/v1`;
+}
+
+export function isLocalLlmUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '[::1]' || host === '::1';
+  } catch {
+    return true;
+  }
+}
+
+function modelListed(models: string[], want: string): boolean {
+  const norm = (s: string) => s.trim().replace(/^models\//i, '').toLowerCase();
+  const w = norm(want);
+  return models.some((m) => {
+    const n = norm(m);
+    return n === w || n.replace(/:latest$/, '') === w.replace(/:latest$/, '');
+  });
+}
+
 async function* ndjsonLines(res: Response): AsyncGenerator<string> {
   if (!res.body) return;
   const reader = res.body.getReader();
@@ -213,11 +244,18 @@ export class OllamaProvider implements Provider {
 }
 
 export class OpenAICompatProvider implements Provider {
+  private probeCache: { at: number; result: ProbeResult } | null = null;
+  private readonly base: string;
+  private readonly local: boolean;
+
   constructor(
     private readonly cfg: Config,
     readonly name: string,
     readonly model = cfg.model,
-  ) {}
+  ) {
+    this.base = openAiBase(cfg.llmUrl) || 'http://127.0.0.1:8080/v1';
+    this.local = isLocalLlmUrl(this.base);
+  }
 
   private toOpenAI(messages: ChatMessage[]): unknown[] {
     return messages.map((m) => {
@@ -255,7 +293,7 @@ export class OpenAICompatProvider implements Provider {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (this.cfg.llmApiKey) headers.authorization = `Bearer ${this.cfg.llmApiKey}`;
 
-    const res = await fetch(`${this.cfg.llmUrl}/v1/chat/completions`, {
+    const res = await fetch(`${this.base}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -263,6 +301,11 @@ export class OpenAICompatProvider implements Provider {
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(
+          `LLM API key missing or rejected (HTTP ${res.status}) at ${this.cfg.llmUrl} — check the API key in the Server GUI settings.`,
+        );
+      }
       throw new Error(`LLM server error ${res.status}: ${errText.slice(0, 300)}`);
     }
 
@@ -325,14 +368,51 @@ export class OpenAICompatProvider implements Provider {
   }
 
   async probe(): Promise<ProbeResult> {
+    // Clients poll /api/health often; cache the probe so cloud endpoints are not hit on every poll.
+    if (this.probeCache && Date.now() - this.probeCache.at < 8000) return this.probeCache.result;
+    const result = await this.doProbe();
+    this.probeCache = { at: Date.now(), result };
+    return result;
+  }
+
+  private async doProbe(): Promise<ProbeResult> {
     try {
       const headers: Record<string, string> = {};
       if (this.cfg.llmApiKey) headers.authorization = `Bearer ${this.cfg.llmApiKey}`;
-      const res = await fetch(`${this.cfg.llmUrl}/v1/models`, { headers, signal: AbortSignal.timeout(2500) });
-      if (!res.ok) return { reachable: false, detail: `LLM server HTTP ${res.status} at ${this.cfg.llmUrl}` };
+      const res = await fetch(`${this.base}/models`, { headers, signal: AbortSignal.timeout(this.local ? 2500 : 8000) });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          return {
+            reachable: false,
+            detail: `${this.local ? 'LLM server' : 'Cloud AI'} rejected the API key (HTTP ${res.status}) — check the API key`,
+          };
+        }
+        return { reachable: false, detail: `LLM server HTTP ${res.status} at ${this.cfg.llmUrl}` };
+      }
       const data = (await res.json()) as { data?: Array<{ id?: string }> };
-      const models = (data.data ?? []).map((m) => m.id || '').filter(Boolean);
-      return { reachable: true, models, modelPresent: models.length === 0 || models.includes(this.model), detail: `OpenAI-compatible server at ${this.cfg.llmUrl}` };
+      const models = (data.data ?? []).map((m) => m.id || '').filter(Boolean).slice(0, 60);
+      if (!this.local) {
+        // Cloud model catalogs are huge and sometimes use different naming (e.g. "models/..." on Gemini).
+        // Trust the endpoint + key and don't block chat on the catalog list.
+        let host = this.cfg.llmUrl;
+        try {
+          host = new URL(this.cfg.llmUrl).host;
+        } catch {
+          /* keep raw */
+        }
+        return {
+          reachable: true,
+          models,
+          modelPresent: true,
+          detail: `Cloud AI ready at ${host} (model ${this.model})`,
+        };
+      }
+      return {
+        reachable: true,
+        models,
+        modelPresent: models.length === 0 || modelListed(models, this.model),
+        detail: `OpenAI-compatible server at ${this.cfg.llmUrl}`,
+      };
     } catch (err) {
       return { reachable: false, detail: `LLM server unreachable at ${this.cfg.llmUrl}: ${(err as Error).message}` };
     }
@@ -500,6 +580,7 @@ export class AutoProvider implements Provider {
           detail:
             `No local LLM found. Start Ollama and run "ollama pull ${this.model}", ` +
             'or start a llama.cpp/LM Studio server and set NIKO_LLM_URL. ' +
+            'You can also switch to a cloud API in the Server GUI (no local model needed). ' +
             'For a no-LLM demo run with --mock.',
         };
     this.detected = { kind: 'none', at: Date.now(), probe };

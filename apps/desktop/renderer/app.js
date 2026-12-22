@@ -540,28 +540,6 @@
       ctx.globalAlpha = 1;
       ctx.restore();
 
-      // Voice spectrum: radial bars hugging the rim, driven sample-by-sample by the TTS audio.
-      if (visualState() === 'speaking' && this.audioAmp > 0.02) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.lineCap = 'round';
-        const bars = 56;
-        for (let i = 0; i < bars; i++) {
-          const th = (i / bars) * Math.PI * 2;
-          const v = this.bandAt(th);
-          if (v < 0.05) continue;
-          const inner = r * 1.12;
-          const len = r * (0.03 + v * 0.26) * (0.55 + this.audioAmp * 0.55);
-          ctx.strokeStyle = rgba(C.rim, Math.min(0.85, (0.1 + v * 0.62) * (0.5 + this.audioAmp * 0.5) * (0.65 + glow * 0.35)));
-          ctx.lineWidth = Math.max(1.2, r * (0.018 + v * 0.015));
-          ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(th) * inner, cy + Math.sin(th) * inner);
-          ctx.lineTo(cx + Math.cos(th) * (inner + len), cy + Math.sin(th) * (inner + len));
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
       // Listening sonar rings
       if (visualState() === 'listening') {
         ctx.save();
@@ -1623,7 +1601,7 @@
     box.classList.remove('natural', 'system');
     if (t) {
       box.classList.add('natural');
-      box.textContent = `Natural voice active — ${engineLabel(t)}. NIKO speaks sentence by sentence while writing; the bubble's shape and spectrum ring follow the voice.`;
+      box.textContent = `Natural voice active — ${engineLabel(t)}. NIKO speaks sentence by sentence while writing; the bubble's shape follows the voice.`;
       if (els.pitchBlock) els.pitchBlock.style.display = 'none';
       if (els.voiceHint) els.voiceHint.textContent = 'Pick a voice above — "warm male" or "deep male" suits NIKO best. Speed applies to the natural voice too.';
     } else {
@@ -2361,14 +2339,14 @@
   async function initDesktopInfo() {
     if (!isDesktop) {
       els.btnQuit.style.display = 'none';
-      els.aboutMeta.textContent = 'Web preview · v0.4.0';
+      els.aboutMeta.textContent = 'Web preview · v0.5.0';
       return;
     }
     try {
       const info = await desktop.info();
       els.aboutMeta.textContent = `Desktop v${info.version} · Electron ${info.electron}`;
     } catch {
-      els.aboutMeta.textContent = 'Desktop v0.4.0';
+      els.aboutMeta.textContent = 'Desktop v0.5.0';
     }
     if (S.settings.alwaysOnTop && desktop.setAlwaysOnTop) desktop.setAlwaysOnTop(true);
   }

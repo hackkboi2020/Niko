@@ -73,6 +73,109 @@ function setCard(prefix, state, stateText, detail, subText) {
   }
 }
 
+/* ------------------------------------------------------------------ cloud */
+
+// Model names change over time; every preset can be overridden in the Model field above,
+// and "Test key" tells you if the chosen model is not in the provider's list.
+const CLOUD_PRESETS = {
+  openrouter: {
+    label: 'OpenRouter',
+    url: 'https://openrouter.ai/api/v1',
+    model: 'openai/gpt-4o-mini',
+    keyUrl: 'https://openrouter.ai/keys',
+    hint: 'OpenRouter also has free models (their names end with ":free", e.g. meta-llama/llama-3.3-70b-instruct:free) — type one in Model above.',
+  },
+  groq: {
+    label: 'Groq',
+    url: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    keyUrl: 'https://console.groq.com/keys',
+    hint: 'Groq is very fast and has a free tier.',
+  },
+  gemini: {
+    label: 'Google Gemini',
+    url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-2.5-flash',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    hint: 'Google AI Studio gives you a free API key; gemini-2.5-flash is a good free-tier default.',
+  },
+  openai: {
+    label: 'OpenAI',
+    url: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    hint: 'OpenAI is pay-as-you-go; gpt-4o-mini is the cheap default.',
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    url: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    hint: 'DeepSeek is low-cost; deepseek-chat is the standard model.',
+  },
+  mistral: {
+    label: 'Mistral',
+    url: 'https://api.mistral.ai/v1',
+    model: 'mistral-small-latest',
+    keyUrl: 'https://console.mistral.ai/api-keys',
+    hint: 'Mistral has a free tier; mistral-small-latest is a good default.',
+  },
+  together: {
+    label: 'Together AI',
+    url: 'https://api.together.xyz/v1',
+    model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    keyUrl: 'https://api.together.ai/settings/api-keys',
+    hint: 'Together AI hosts many open models.',
+  },
+  cerebras: {
+    label: 'Cerebras',
+    url: 'https://api.cerebras.ai/v1',
+    model: 'llama-3.3-70b',
+    keyUrl: 'https://cloud.cerebras.ai/',
+    hint: 'Cerebras is extremely fast and has a free tier.',
+  },
+  custom: {
+    label: 'Custom / local server',
+    url: '',
+    model: '',
+    keyUrl: '',
+    hint: 'Any OpenAI-compatible endpoint (LM Studio, llama.cpp server, a proxy). The base URL usually ends in /v1.',
+  },
+};
+
+function findPresetByUrl(url) {
+  const u = String(url || '').trim().replace(/\/+$/, '').toLowerCase();
+  if (!u) return null;
+  for (const [key, p] of Object.entries(CLOUD_PRESETS)) {
+    if (p.url && p.url.toLowerCase() === u) return key;
+  }
+  return null;
+}
+
+function updateCloudHint() {
+  const presetKey = $('setCloudPreset').value;
+  const p = CLOUD_PRESETS[presetKey];
+  const parts = [];
+  if (p && p.hint) parts.push(p.hint);
+  parts.push('Your key is saved only on this PC (encrypted with Windows DPAPI when available) and is sent only to the API URL above. The voice bridge and ears still run locally.');
+  $('cloudHint').textContent = parts.join(' ');
+  const gk = $('btnGetKey');
+  if (p && p.keyUrl) {
+    gk.classList.remove('hidden');
+    gk.dataset.url = p.keyUrl;
+  } else {
+    gk.classList.add('hidden');
+    gk.dataset.url = '';
+  }
+}
+
+function syncCloudPresetFromUrl() {
+  const url = $('setLlmUrl').value.trim();
+  const matched = findPresetByUrl(url);
+  $('setCloudPreset').value = matched || (url ? 'custom' : '');
+  updateCloudHint();
+}
+
 /* ------------------------------------------------------------------ rendering */
 
 function render(s) {
@@ -155,23 +258,47 @@ function render(s) {
     setCard('ears', 'down', 'Off', 'Start the server to launch the ears.', 'Installed');
   }
 
-  // Brain card
-  const brain = s.ollama;
+  // Brain card (adapts to the chosen provider)
+  const set = s.settings || {};
+  const provider = set.provider || 'auto';
+  const titleEl = $('title-brain');
   const pullBtn = $('btnPull');
-  if (brain.up && brain.hasModel) {
-    setCard('brain', 'up', 'Ready', brain.wantModel, `${brain.models.length} model${brain.models.length === 1 ? '' : 's'} installed`);
+  const keyNote = `API key ${set.hasApiKey ? 'saved' : 'not saved yet'}`;
+  const brain = s.ollama;
+  if (provider === 'openai' || provider === 'llamacpp') {
+    const cloud = provider === 'openai';
+    if (titleEl) titleEl.textContent = cloud ? 'Brain (Cloud AI)' : 'Brain (local API server)';
     pullBtn.classList.add('hidden');
-  } else if (brain.up) {
-    setCard('brain', 'warn', 'Model missing', `${brain.wantModel} is not downloaded yet`, '');
-    pullBtn.classList.remove('hidden');
-    pullBtn.disabled = busyPull;
-    pullBtn.textContent = busyPull ? 'Downloading…' : `Download ${brain.wantModel}`;
-  } else if (brain.managed) {
-    setCard('brain', 'warn', 'Starting…', 'Launching Ollama', '');
+    if (h && h.llmReady) {
+      setCard('brain', 'up', cloud ? 'Cloud AI ready' : 'Ready', h.llmDetail || h.model, cloud ? keyNote : 'Local OpenAI-compatible server');
+    } else if (h && h.llmReachable) {
+      setCard('brain', 'warn', 'Model not available', h.llmDetail || `${h.model} is not loaded`, 'Check the model name in Settings');
+    } else if (h) {
+      setCard('brain', 'warn', 'Not ready', h.llmDetail || 'Provider unreachable', cloud ? `${keyNote} · ${set.llmUrl || 'no URL'}` : 'Check the API URL');
+    } else {
+      setCard('brain', 'down', 'Off', cloud ? `Cloud AI at ${set.llmUrl || '—'}` : 'Start the server to use the API brain', cloud ? keyNote : '');
+    }
+  } else if (provider === 'mock') {
+    if (titleEl) titleEl.textContent = 'Brain (Mock)';
     pullBtn.classList.add('hidden');
+    setCard('brain', h ? 'warn' : 'down', h ? 'Demo mode' : 'Off', 'Canned replies — no AI model is used', '');
   } else {
-    setCard('brain', 'down', 'Not running', 'Install Ollama from ollama.com if you use local models.', '');
-    pullBtn.classList.add('hidden');
+    if (titleEl) titleEl.textContent = provider === 'ollama' ? 'Brain (Ollama)' : 'Brain (Ollama first)';
+    if (brain.up && brain.hasModel) {
+      setCard('brain', 'up', 'Ready', brain.wantModel, `${brain.models.length} model${brain.models.length === 1 ? '' : 's'} installed`);
+      pullBtn.classList.add('hidden');
+    } else if (brain.up) {
+      setCard('brain', 'warn', 'Model missing', `${brain.wantModel} is not downloaded yet`, '');
+      pullBtn.classList.remove('hidden');
+      pullBtn.disabled = busyPull;
+      pullBtn.textContent = busyPull ? 'Downloading…' : `Download ${brain.wantModel}`;
+    } else if (brain.managed) {
+      setCard('brain', 'warn', 'Starting…', 'Launching Ollama', '');
+      pullBtn.classList.add('hidden');
+    } else {
+      setCard('brain', 'down', 'Not running', 'Install Ollama from ollama.com, or switch to Cloud AI in Settings.', '');
+      pullBtn.classList.add('hidden');
+    }
   }
 
   // Phone addresses
@@ -195,6 +322,16 @@ function populateSettings(s) {
   $('togAutoVoice').checked = Boolean(set.autoStartVoice);
   $('togAutoOllama').checked = Boolean(set.autoStartOllama);
   $('togTray').checked = Boolean(set.minimizeToTray);
+  $('setLlmUrl').value = set.llmUrl || '';
+  $('setApiKey').value = '';
+  $('setApiKey').placeholder = set.hasApiKey ? 'Saved — leave blank to keep, or paste a new key' : 'Paste your API key';
+  $('chkClearKey').checked = false;
+  $('clearKeyRow').style.display = set.hasApiKey ? '' : 'none';
+  $('cloudTestMsg').textContent = '';
+  $('cloudTestMsg').className = 'hint';
+  const matched = findPresetByUrl(set.llmUrl || '');
+  $('setCloudPreset').value = matched || (set.llmUrl ? 'custom' : '');
+  updateCloudHint();
 }
 
 function renderPhone(s) {
@@ -385,7 +522,7 @@ function bindEvents() {
   });
 
   // Settings dirty tracking
-  const settingsIds = ['setModel', 'setProvider', 'setPort', 'setContext', 'setVoice', 'togStartLaunch', 'togAutoVoice', 'togAutoOllama', 'togTray'];
+  const settingsIds = ['setModel', 'setProvider', 'setPort', 'setContext', 'setVoice', 'setLlmUrl', 'setApiKey', 'chkClearKey', 'togStartLaunch', 'togAutoVoice', 'togAutoOllama', 'togTray'];
   for (const id of settingsIds) {
     const el = $(id);
     el.addEventListener('input', () => {
@@ -400,12 +537,78 @@ function bindEvents() {
     });
   }
 
+  // Cloud AI panel
+  $('setCloudPreset').addEventListener('change', () => {
+    const p = CLOUD_PRESETS[$('setCloudPreset').value];
+    if (p && p.url) {
+      $('setLlmUrl').value = p.url;
+      $('setModel').value = p.model;
+      $('setProvider').value = 'openai';
+      $('cloudTestMsg').textContent = '';
+      $('cloudTestMsg').className = 'hint';
+      dirty = true;
+      $('saveMsg').textContent = '';
+      $('saveMsg').classList.remove('err');
+    }
+    updateCloudHint();
+  });
+  $('setLlmUrl').addEventListener('input', () => {
+    syncCloudPresetFromUrl();
+  });
+  $('setApiKey').addEventListener('input', () => {
+    if ($('setApiKey').value.trim() && $('setProvider').value === 'auto') {
+      $('setProvider').value = 'openai';
+    }
+    if ($('setApiKey').value.trim()) $('chkClearKey').checked = false;
+    $('cloudTestMsg').textContent = '';
+    $('cloudTestMsg').className = 'hint';
+  });
+  $('chkClearKey').addEventListener('change', () => {
+    if ($('chkClearKey').checked) $('setApiKey').value = '';
+  });
+  $('btnGetKey').addEventListener('click', () => {
+    const url = $('btnGetKey').dataset.url;
+    if (url) api.openExternal(url);
+    else toast('Choose a provider preset first', true);
+  });
+  $('btnTestCloud').addEventListener('click', async () => {
+    const btn = $('btnTestCloud');
+    const msg = $('cloudTestMsg');
+    btn.disabled = true;
+    btn.textContent = 'Testing…';
+    msg.className = 'hint';
+    msg.textContent = 'Checking the provider…';
+    try {
+      const r = await api.testCloud({
+        url: $('setLlmUrl').value.trim(),
+        key: $('setApiKey').value.trim(),
+        model: $('setModel').value.trim(),
+        clear: $('chkClearKey').checked,
+      });
+      if (r && r.ok) {
+        msg.className = 'hint ' + (r.warning ? 'warn' : 'ok');
+        msg.textContent = r.message || 'API key works.';
+      } else {
+        msg.className = 'hint err';
+        msg.textContent = (r && r.error) || 'Test failed.';
+      }
+    } catch (e) {
+      msg.className = 'hint err';
+      msg.textContent = 'Test failed: ' + (e && e.message ? e.message : e);
+    }
+    btn.disabled = false;
+    btn.textContent = 'Test key';
+  });
+
   $('btnSave').addEventListener('click', async () => {
     const msg = $('saveMsg');
     const patch = {
       serverDir: $('setServerDir').value.trim(),
       model: $('setModel').value.trim(),
       provider: $('setProvider').value,
+      llmUrl: $('setLlmUrl').value.trim(),
+      llmApiKey: $('setApiKey').value.trim(),
+      clearApiKey: $('chkClearKey').checked,
       port: Number($('setPort').value),
       contextTokens: Number($('setContext').value),
       ttsVoice: $('setVoice').value,
@@ -417,7 +620,12 @@ function bindEvents() {
     const r = await api.saveSettings(patch);
     if (r && r.ok) {
       dirty = false;
-      settingsLoaded = false;
+      settingsLoaded = true;
+      if (r.status) {
+        S = r.status;
+        populateSettings(r.status);
+      }
+      $('setApiKey').value = '';
       msg.textContent = r.restarted ? 'Saved. Services restarted with the new settings.' : 'Saved.';
       msg.classList.remove('err');
       toast('Settings saved');

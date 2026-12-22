@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, dialog, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, dialog, clipboard, Notification, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -15,6 +15,8 @@ const DEFAULT_SETTINGS = {
   port: 8787,
   model: 'qwen3.5:4b',
   provider: 'auto',
+  llmUrl: '',
+  llmApiKey: '',
   contextTokens: 8192,
   ttsVoice: '',
   startServerOnLaunch: true,
@@ -43,19 +45,54 @@ function settingsPath() {
   return SETTINGS_FILE || path.join(app.getPath('userData'), 'server-gui.json');
 }
 
-function loadSettings() {
+function protectKey(plain) {
+  if (!plain) return { llmApiKeyEnc: '', llmApiKey: '' };
   try {
-    const raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
-    settings = { ...DEFAULT_SETTINGS, ...raw };
+    if (safeStorage.isEncryptionAvailable()) {
+      return { llmApiKeyEnc: safeStorage.encryptString(plain).toString('base64'), llmApiKey: '' };
+    }
   } catch {
-    settings = { ...DEFAULT_SETTINGS };
+    // fall back to plaintext when OS encryption is unavailable
   }
+  return { llmApiKeyEnc: '', llmApiKey: plain };
+}
+
+function unprotectKey(raw) {
+  const enc = typeof raw.llmApiKeyEnc === 'string' ? raw.llmApiKeyEnc : '';
+  if (enc) {
+    try {
+      if (safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(enc, 'base64'));
+    } catch {
+      return '';
+    }
+    return '';
+  }
+  return typeof raw.llmApiKey === 'string' ? raw.llmApiKey : '';
+}
+
+function publicSettings() {
+  const { llmApiKey, ...rest } = settings;
+  return { ...rest, hasApiKey: Boolean(llmApiKey) };
+}
+
+function loadSettings() {
+  let raw = {};
+  try {
+    raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) || {};
+  } catch {
+    raw = {};
+  }
+  settings = { ...DEFAULT_SETTINGS, ...raw };
+  settings.llmApiKey = unprotectKey(raw);
+  delete settings.llmApiKeyEnc;
   const port = Number(settings.port);
   settings.port = Number.isFinite(port) && port >= 1024 && port <= 65535 ? Math.round(port) : 8787;
   const ctx = Number(settings.contextTokens);
   settings.contextTokens = Number.isFinite(ctx) && ctx >= 1024 && ctx <= 131072 ? Math.round(ctx) : 8192;
   settings.model = String(settings.model || DEFAULT_SETTINGS.model).trim().slice(0, 120) || DEFAULT_SETTINGS.model;
   settings.provider = ['auto', 'ollama', 'llamacpp', 'openai', 'mock'].includes(settings.provider) ? settings.provider : 'auto';
+  settings.llmUrl = String(settings.llmUrl || '').trim().replace(/\/+$/, '').slice(0, 300);
+  settings.llmApiKey = String(settings.llmApiKey || '').trim().slice(0, 400);
   settings.ttsVoice = String(settings.ttsVoice || '').trim().slice(0, 80);
   settings.serverDir = String(settings.serverDir || '').trim();
   for (const k of ['startServerOnLaunch', 'autoStartVoice', 'autoStartOllama', 'minimizeToTray']) settings[k] = Boolean(settings[k]);
@@ -64,7 +101,16 @@ function loadSettings() {
 function saveSettings() {
   try {
     fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
-    fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2));
+    const { llmApiKey, ...rest } = settings;
+    const disk = { ...rest, ...protectKey(llmApiKey) };
+    fs.writeFileSync(settingsPath(), JSON.stringify(disk, null, 2), { mode: 0o600 });
+    if (!IS_WIN) {
+      try {
+        fs.chmodSync(settingsPath(), 0o600);
+      } catch {
+        // ignore
+      }
+    }
   } catch {
     // ignore persistence errors
   }
@@ -298,6 +344,10 @@ function startServer() {
   };
   if (settings.ttsVoice) env.NIKO_TTS_VOICE = settings.ttsVoice;
   else delete env.NIKO_TTS_VOICE;
+  if (settings.llmUrl) env.NIKO_LLM_URL = settings.llmUrl;
+  else delete env.NIKO_LLM_URL;
+  if (settings.llmApiKey) env.NIKO_LLM_API_KEY = settings.llmApiKey;
+  else delete env.NIKO_LLM_API_KEY;
   delete env.ELECTRON_RUN_AS_NODE;
 
   log('server', `Starting NIKO server on port ${settings.port} (${dir})`);
@@ -369,6 +419,7 @@ function startWhisper(tools) {
 }
 
 async function startOllamaIfNeeded() {
+  if (settings.provider === 'openai' || settings.provider === 'llamacpp' || settings.provider === 'mock') return;
   const up = await probeUp('http://127.0.0.1:11434/api/tags');
   if (up) return;
   if (!settings.autoStartOllama) return;
@@ -515,6 +566,78 @@ async function pullModel() {
   return { ok: code === 0 };
 }
 
+/* ------------------------------------------------------------------ cloud */
+
+function validHttpUrl(raw) {
+  try {
+    const u = new URL(String(raw));
+    return (u.protocol === 'https:' || u.protocol === 'http:') && Boolean(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+// Mirrors openAiBase() in apps/server/src/providers.ts.
+function compatBase(raw) {
+  let base = String(raw || '').trim().replace(/\/+$/, '');
+  if (!base) return '';
+  base = base.replace(/\/(chat\/completions|completions|models)$/i, '');
+  if (/\/(v\d+[a-z0-9]*|openai)$/i.test(base)) return base;
+  return `${base}/v1`;
+}
+
+async function testCloud(payload) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const url = String(p.url || settings.llmUrl || '').trim();
+  if (!url) return { ok: false, error: 'Enter the provider API URL first (for example https://openrouter.ai/api/v1).' };
+  if (!validHttpUrl(url)) return { ok: false, error: 'That URL does not look like http(s)://… — check it.' };
+  const key = String(p.key || '').trim() || (p.clear ? '' : settings.llmApiKey) || '';
+  const model = String(p.model || settings.model || '').trim();
+  const base = compatBase(url);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const headers = {};
+    if (key) headers.authorization = `Bearer ${key}`;
+    const res = await fetch(`${base}/models`, { headers, signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, error: `The API key was rejected (HTTP ${res.status}). Check that you pasted the whole key and that it belongs to this provider.` };
+    }
+    if (!res.ok) {
+      return { ok: false, error: `The provider answered HTTP ${res.status}. Check the URL — it usually ends in /v1 (or /v1beta/openai for Gemini).` };
+    }
+    if (!key) {
+      return { ok: true, warning: true, message: 'The URL is reachable, but no API key was entered — cloud providers usually need one.' };
+    }
+    let data = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+    const list = Array.isArray(data && data.data) ? data.data.map((m) => String((m && m.id) || '')).filter(Boolean) : [];
+    if (list.length === 0) return { ok: true, message: 'API key works — the provider accepted it.' };
+    const norm = (s) => s.trim().replace(/^models\//i, '').toLowerCase();
+    const want = norm(model);
+    const found = !want || list.some((m) => norm(m) === want || norm(m).split(':')[0] === want);
+    if (!found) {
+      const examples = list.slice(0, 5).join(', ');
+      return { ok: true, warning: true, message: `API key works, but model "${model}" was not in the provider's list. Examples: ${examples}` };
+    }
+    return { ok: true, message: `API key works — "${model}" is available.` };
+  } catch (err) {
+    clearTimeout(timer);
+    const aborted = err && (err.name === 'AbortError' || err.name === 'TimeoutError');
+    return {
+      ok: false,
+      error: aborted
+        ? 'The provider did not answer in time — check your internet connection and the URL.'
+        : `Could not reach the provider: ${String((err && err.message) || err)}`,
+    };
+  }
+}
+
 /* ------------------------------------------------------------------ status */
 
 async function refreshStatus() {
@@ -537,7 +660,7 @@ async function refreshStatus() {
     const health = srv && srv.niko ? srv : null;
     statusCache = {
       time: Date.now(),
-      settings,
+      settings: publicSettings(),
       dir,
       dirValid: Boolean(dir),
       exeDir: process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath),
@@ -652,7 +775,22 @@ function openExternalSafe(url) {
   try {
     const u = new URL(String(url));
     if (u.protocol === 'https:' || u.protocol === 'http:') {
-      if (['github.com', 'nodejs.org', 'ollama.com', 'www.python.org', 'python.org'].includes(u.hostname)) {
+      const allowed = [
+        'github.com',
+        'nodejs.org',
+        'ollama.com',
+        'www.python.org',
+        'python.org',
+        'openrouter.ai',
+        'console.groq.com',
+        'aistudio.google.com',
+        'platform.openai.com',
+        'platform.deepseek.com',
+        'console.mistral.ai',
+        'api.together.ai',
+        'cloud.cerebras.ai',
+      ];
+      if (allowed.includes(u.hostname)) {
         void shell.openExternal(u.toString());
       }
     }
@@ -723,12 +861,22 @@ function registerIpc() {
     if (!Number.isFinite(ctx) || ctx < 1024 || ctx > 131072) return { ok: false, error: 'Context tokens must be between 1024 and 131072' };
     const model = String(next.model || '').trim();
     if (!model) return { ok: false, error: 'Model name cannot be empty' };
+    const provider = ['auto', 'ollama', 'llamacpp', 'openai', 'mock'].includes(next.provider) ? next.provider : 'auto';
+    const llmUrl = String(next.llmUrl || '').trim().replace(/\/+$/, '').slice(0, 300);
+    if (llmUrl && !validHttpUrl(llmUrl)) return { ok: false, error: 'API URL must start with https:// or http://' };
+    if (provider === 'openai' && !llmUrl) return { ok: false, error: 'Pick a cloud provider or enter its API URL in the Cloud AI panel.' };
+    const incomingKey = typeof patch.llmApiKey === 'string' ? patch.llmApiKey.trim() : '';
+    let llmApiKey = settings.llmApiKey;
+    if (patch.clearApiKey) llmApiKey = '';
+    if (incomingKey) llmApiKey = incomingKey.slice(0, 400);
     settings = {
       ...settings,
       serverDir: String(next.serverDir || '').trim(),
       port: Math.round(port),
       model: model.slice(0, 120),
-      provider: ['auto', 'ollama', 'llamacpp', 'openai', 'mock'].includes(next.provider) ? next.provider : 'auto',
+      provider,
+      llmUrl,
+      llmApiKey,
       contextTokens: Math.round(ctx),
       ttsVoice: String(next.ttsVoice || '').trim().slice(0, 80),
       startServerOnLaunch: Boolean(next.startServerOnLaunch),
@@ -737,7 +885,10 @@ function registerIpc() {
       minimizeToTray: Boolean(next.minimizeToTray),
     };
     saveSettings();
-    log('gui', `Settings saved (port ${settings.port}, model ${settings.model}${settings.ttsVoice ? `, voice ${settings.ttsVoice}` : ''})`);
+    log(
+      'gui',
+      `Settings saved (port ${settings.port}, model ${settings.model}${settings.provider === 'openai' ? ', cloud AI' : ''}${settings.llmApiKey ? ', API key stored' : ''}${settings.ttsVoice ? `, voice ${settings.ttsVoice}` : ''})`,
+    );
     const wasRunning = Boolean(procs.server && procs.server.exitCode == null);
     let restarted = false;
     if (wasRunning) {
@@ -818,6 +969,7 @@ function registerIpc() {
   });
   ipcMain.handle('gui:pull-model', () => pullModel());
   ipcMain.handle('gui:setup-voice', () => setupVoice());
+  ipcMain.handle('gui:test-cloud', (_e, payload) => testCloud(payload));
 }
 
 /* ------------------------------------------------------------------ lifecycle */
